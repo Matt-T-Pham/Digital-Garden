@@ -1,10 +1,11 @@
-"""Unit tests for the snapshot_db cold archival command and Litestream pipeline assets."""
+"""Unit tests for content models, constraints, FTS5 search, snapshot_db, and Litestream assets."""
 
 from __future__ import annotations
 
 import gzip
 import os
 import sqlite3
+import subprocess
 from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -18,6 +19,7 @@ from django.db.models.deletion import RestrictedError
 from django.test import override_settings
 from django.utils import timezone
 
+from content.managers import sanitize_fts5_query
 from content.models import Category, Post, PostMedia, PostTag, Tag
 
 
@@ -166,11 +168,31 @@ def test_litestream_config_and_entrypoint_invariants() -> None:
     entrypoint_text = entrypoint.read_text(encoding="utf-8")
     assert "litestream restore -if-replica-exists" in entrypoint_text
     assert "litestream replicate" in entrypoint_text
+    assert "uv run" not in entrypoint_text
+
+
+def test_entrypoint_fails_fast_when_litestream_credentials_missing(tmp_path: Path) -> None:
+    """entrypoint.sh exits non-zero when LITESTREAM_DISABLE is false and R2 vars are absent."""
+    entrypoint = settings.BASE_DIR / "entrypoint.sh"
+    env = {
+        "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+        "SQLITE_DB_PATH": str(tmp_path / "data" / "db.sqlite3"),
+        "LITESTREAM_DISABLE": "false",
+    }
+    result = subprocess.run(
+        ["bash", str(entrypoint)],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 1
+    assert "Litestream R2 credentials are required" in result.stderr
 
 
 @pytest.mark.django_db
-def test_published_post_manager_isolates_drafts_null_and_future_posts() -> None:
-    """Post.published.all() returns only non-draft posts with published_at <= now()."""
+def test_published_post_manager_isolates_drafts_and_enforces_published_date_constraints() -> None:
+    """Post.published isolates drafts/future posts; DB constraint rejects undated published rows."""
     category = Category.objects.create(slug="engineering", name="Engineering", icon_key="cpu")
     now = timezone.now()
 
@@ -193,15 +215,6 @@ def test_published_post_manager_isolates_drafts_null_and_future_posts() -> None:
         is_draft=True,
     )
     Post.objects.create(
-        title="Unscheduled Note",
-        slug="unscheduled-note",
-        content_markdown="Missing published_at.",
-        category=category,
-        published_at=None,
-        published_local_date=None,
-        is_draft=False,
-    )
-    Post.objects.create(
         title="Scheduled Future Note",
         slug="future-note",
         content_markdown="Scheduled for tomorrow.",
@@ -211,8 +224,52 @@ def test_published_post_manager_isolates_drafts_null_and_future_posts() -> None:
         is_draft=False,
     )
 
-    assert Post.objects.count() == 4
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Post.objects.create(
+            title="Unscheduled Published Note",
+            slug="unscheduled-note",
+            content_markdown="Missing published_at.",
+            category=category,
+            published_at=None,
+            published_local_date=date(2025, 6, 15),
+            is_draft=False,
+        )
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Post.objects.create(
+            title="Missing Local Date Published Note",
+            slug="missing-local-date-note",
+            content_markdown="Missing published_local_date.",
+            category=category,
+            published_at=now - timedelta(hours=1),
+            published_local_date=None,
+            is_draft=False,
+        )
+
+    assert Post.objects.count() == 3
     assert list(Post.published.all()) == [published_post]
+
+
+@pytest.mark.django_db
+def test_post_media_rejects_zero_or_negative_dimensions() -> None:
+    """PostMedia DB constraint enforces strictly positive width and height for Zero-CLS ratios."""
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PostMedia.objects.create(
+            r2_object_key="media/bad-width.jpg",
+            public_url="https://cdn.example.com/media/bad-width.jpg",
+            width=0,
+            height=800,
+            blurhash="LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+        )
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PostMedia.objects.create(
+            r2_object_key="media/bad-height.jpg",
+            public_url="https://cdn.example.com/media/bad-height.jpg",
+            width=1200,
+            height=-10,
+            blurhash="LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+        )
 
 
 @pytest.mark.django_db
@@ -259,16 +316,30 @@ def test_published_month_day_generated_column_and_index_usage() -> None:
 
 @pytest.mark.django_db
 def test_post_auto_generates_plain_text_excerpt_and_preserves_explicit_excerpt() -> None:
-    """Empty excerpts auto-generate stripped plain text; explicit excerpts stay intact."""
+    """Auto excerpts preserve inline code/hyphens/colons and refresh on edit; custom ones stick."""
     category = Category.objects.create(slug="journal", name="Journal", icon_key="book")
 
     auto_post = Post.objects.create(
         title="Auto Excerpt",
         slug="auto-excerpt",
-        content_markdown="# Heading\n\nLogged a [great dive](https://example.com) with `nitrox`.",
+        content_markdown=(
+            "# Heading\n\n"
+            "Logged a [great dive](https://example.com) with `nitrox` at 10:30 "
+            "using **Cozy-Tech** gear.\n\n"
+            ":::gear-loadout\n"
+            "- Drysuit\n"
+            ":::\n\n"
+            "```python\nprint('hidden code block')\n```"
+        ),
         category=category,
     )
-    assert auto_post.excerpt == "Heading Logged a great dive with ."
+    assert auto_post.excerpt == (
+        "Heading Logged a great dive with nitrox at 10:30 using Cozy-Tech gear. Drysuit"
+    )
+
+    auto_post.content_markdown = "Updated `car-camping-rav4` field report."
+    auto_post.save()
+    assert auto_post.excerpt == "Updated car-camping-rav4 field report."
 
     manual_post = Post.objects.create(
         title="Manual Excerpt",
@@ -277,6 +348,8 @@ def test_post_auto_generates_plain_text_excerpt_and_preserves_explicit_excerpt()
         content_markdown="# Ignored for excerpt",
         category=category,
     )
+    manual_post.content_markdown = "Edited body should not overwrite curated summary."
+    manual_post.save()
     assert manual_post.excerpt == "Custom curated summary."
 
 
@@ -357,7 +430,6 @@ def test_fts5_indexes_published_posts_with_porter_stemming() -> None:
         is_draft=True,
     )
 
-    # Porter stemming matches "diving" via "dive" and "logging" via "log"
     assert _fts5_match_ids("dive") == [published.id]
     assert _fts5_match_ids("log") == [published.id]
     assert _fts5_match_ids("visibility") == [published.id]
@@ -370,7 +442,6 @@ def test_fts5_triggers_sync_draft_publish_edit_unpublish_and_delete() -> None:
     category = Category.objects.create(slug="training", name="Training", icon_key="dumbbell")
     now = timezone.now()
 
-    # 1. Draft insert -> draft edit -> draft delete must not corrupt FTS5
     ephemeral_draft = Post.objects.create(
         title="Ephemeral Draft",
         slug="ephemeral-draft",
@@ -383,7 +454,6 @@ def test_fts5_triggers_sync_draft_publish_edit_unpublish_and_delete() -> None:
     ephemeral_draft.delete()
     assert _fts5_match_ids("Ephemeral") == []
 
-    # 2. Draft -> publish -> edit -> unpublish -> republish -> delete
     post = Post.objects.create(
         title="BJJ Guard Retention",
         slug="bjj-guard-retention",
@@ -400,7 +470,6 @@ def test_fts5_triggers_sync_draft_publish_edit_unpublish_and_delete() -> None:
     assert _fts5_match_ids("spar") == [post.id]
 
     post.content_markdown = "Half-guard underhook sweeps and knee-cut passing."
-    post.excerpt = ""
     post.save()
     assert _fts5_match_ids("spar") == []
     assert _fts5_match_ids("sweep") == [post.id]
@@ -416,3 +485,46 @@ def test_fts5_triggers_sync_draft_publish_edit_unpublish_and_delete() -> None:
     post.delete()
     assert _fts5_match_ids("sweep") == []
 
+
+@pytest.mark.django_db
+def test_published_search_sanitizes_fts5_operators_and_blocks_future_posts() -> None:
+    """Post.published.search() safely handles FTS5 punctuation/operators and hides future posts."""
+    assert sanitize_fts5_query('   --- ??? ""  ') == ""
+    assert sanitize_fts5_query('car-camping-rav4 "unclosed') == '"car-camping-rav4" "unclosed"'
+
+    category = Category.objects.create(slug="expeditions", name="Expeditions", icon_key="mountain")
+    now = timezone.now()
+
+    camp_post = Post.objects.create(
+        title="car-camping-rav4 Sierra Trip",
+        slug="rav4-sierra-trip",
+        content_markdown="Departed at 10:30 for BJJ sparring and alpine camping.",
+        category=category,
+        published_at=now - timedelta(days=2),
+        published_local_date=date(2025, 9, 10),
+        is_draft=False,
+    )
+    Post.objects.create(
+        title="Future Embargoed car-camping-rav4",
+        slug="future-rav4-post",
+        content_markdown="Scheduled for next week with embargoedtoken.",
+        category=category,
+        published_at=now + timedelta(days=7),
+        published_local_date=date(2027, 1, 1),
+        is_draft=False,
+    )
+    Post.objects.create(
+        title="Draft car-camping-rav4",
+        slug="draft-rav4-post",
+        content_markdown="Secret drafttoken.",
+        category=category,
+        is_draft=True,
+    )
+
+    assert list(Post.published.search("car-camping-rav4")) == [camp_post]
+    assert list(Post.published.search('spar "alpine')) == [camp_post]
+    assert list(Post.published.search('spar "unclosed')) == []
+    assert list(Post.published.search("AND OR NOT * title:secret")) == []
+    assert list(Post.published.search("   --- ???  ")) == []
+    assert list(Post.published.search("embargoedtoken")) == []
+    assert list(Post.published.search("drafttoken")) == []

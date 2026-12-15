@@ -1,8 +1,10 @@
-"""Unit tests for Django core settings, in-memory & WAL SQLite PRAGMAs, and Django Ninja API."""
+"""Unit tests for Django core settings, SQLite PRAGMAs/IMMEDIATE, WhiteNoise, and Ninja API."""
 
 from __future__ import annotations
 
 import sqlite3
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -10,9 +12,14 @@ from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, connection
 from django.db.backends.sqlite3.base import DatabaseWrapper
-from django.test import Client
+from django.test import Client, override_settings
 
-from core.settings import _env_bool, _env_list, _resolve_sqlite_db_name
+from core.settings import (
+    _env_bool,
+    _env_list,
+    _resolve_secret_key,
+    _resolve_sqlite_db_name,
+)
 from core.wsgi import application
 
 
@@ -28,6 +35,7 @@ def test_sqlite_database_isolated_in_data_directory() -> None:
         assert configured_path.parent == (settings.BASE_DIR / "data").resolve()
 
     assert settings.DATABASES["default"]["TEST"]["NAME"] == ":memory:"
+    assert settings.DATABASES["default"]["OPTIONS"]["transaction_mode"] == "IMMEDIATE"
 
 
 def test_resolve_sqlite_db_name_rejects_backend_root() -> None:
@@ -41,6 +49,30 @@ def test_resolve_sqlite_db_name_allows_in_memory() -> None:
     assert _resolve_sqlite_db_name(":memory:") == ":memory:"
     uri = "file:testdb?mode=memory&cache=shared"
     assert _resolve_sqlite_db_name(uri) == uri
+
+
+def test_resolve_secret_key_enforces_production_strength() -> None:
+    """Production mode rejects empty, short, low-entropy, or django-insecure- secret keys."""
+    with pytest.raises(ImproperlyConfigured, match="must be set"):
+        _resolve_secret_key("", debug=False, is_testing=False)
+
+    with pytest.raises(ImproperlyConfigured, match="at least 50 characters"):
+        _resolve_secret_key("too-short-secret", debug=False, is_testing=False)
+
+    with pytest.raises(ImproperlyConfigured, match=">=5 unique characters"):
+        _resolve_secret_key("a" * 60, debug=False, is_testing=False)
+
+    with pytest.raises(ImproperlyConfigured, match="django-insecure-"):
+        _resolve_secret_key(
+            "django-insecure-0123456789abcdefghijklmnopqrstuvwxyz0123456789",
+            debug=False,
+            is_testing=False,
+        )
+
+    strong_key = "prod-key-0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+    assert _resolve_secret_key(strong_key, debug=False, is_testing=False) == strong_key
+    assert len(_resolve_secret_key("", debug=True, is_testing=False)) >= 50
+    assert len(_resolve_secret_key("", debug=False, is_testing=True)) >= 50
 
 
 def test_env_helpers_parse_booleans_and_lists(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -146,26 +178,103 @@ def test_file_backed_sqlite_connection_enforces_wal_and_pragmas(tmp_path: Path) 
 
 
 @pytest.mark.django_db
-def test_ninja_health_openapi_docs_and_admin_routes() -> None:
-    """Django Ninja serves /api/health, OpenAPI 3.1, /api/docs, and Django admin is mounted."""
-    assert callable(application)
+def test_sqlite_immediate_transaction_waits_on_busy_timeout_across_threads(tmp_path: Path) -> None:
+    """Overlapping BEGIN IMMEDIATE transactions serialize via busy_timeout without lock errors."""
+    test_db = tmp_path / "immediate_lock.sqlite3"
+    db_config = {**settings.DATABASES["default"], "NAME": str(test_db)}
+    setup_wrapper = DatabaseWrapper(db_config, alias="immediate_setup")
+    try:
+        with setup_wrapper.cursor() as cursor:
+            cursor.execute("CREATE TABLE counter (id INTEGER PRIMARY KEY, val INTEGER NOT NULL);")
+            cursor.execute("INSERT INTO counter (id, val) VALUES (1, 0);")
+    finally:
+        setup_wrapper.close()
+
+    writer1_acquired = threading.Event()
+    errors: list[Exception] = []
+
+    def writer_one() -> None:
+        wrapper = DatabaseWrapper(db_config, alias="immediate_w1")
+        try:
+            wrapper.set_autocommit(False, force_begin_transaction_with_broken_autocommit=True)
+            with wrapper.cursor() as cursor:
+                cursor.execute("SELECT val FROM counter WHERE id = 1;")
+                val = cursor.fetchone()[0]
+                writer1_acquired.set()
+                time.sleep(0.15)
+                cursor.execute("UPDATE counter SET val = %s WHERE id = 1;", [val + 1])
+            wrapper.commit()
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+        finally:
+            wrapper.close()
+
+    def writer_two() -> None:
+        assert writer1_acquired.wait(timeout=2.0)
+        wrapper = DatabaseWrapper(db_config, alias="immediate_w2")
+        try:
+            wrapper.set_autocommit(False, force_begin_transaction_with_broken_autocommit=True)
+            with wrapper.cursor() as cursor:
+                cursor.execute("SELECT val FROM counter WHERE id = 1;")
+                val = cursor.fetchone()[0]
+                cursor.execute("UPDATE counter SET val = %s WHERE id = 1;", [val + 1])
+            wrapper.commit()
+        except Exception as exc:  # pragma: no cover
+            errors.append(exc)
+        finally:
+            wrapper.close()
+
+    t1 = threading.Thread(target=writer_one)
+    t2 = threading.Thread(target=writer_two)
+    t1.start()
+    t2.start()
+    t1.join(timeout=5.0)
+    t2.join(timeout=5.0)
+
+    assert not errors
+    verify_wrapper = DatabaseWrapper(db_config, alias="immediate_verify")
+    try:
+        with verify_wrapper.cursor() as cursor:
+            cursor.execute("SELECT val FROM counter WHERE id = 1;")
+            assert cursor.fetchone()[0] == 2
+    finally:
+        verify_wrapper.close()
+
+
+@pytest.mark.django_db
+def test_whitenoise_serves_admin_static_assets_when_debug_false() -> None:
+    """WhiteNoise serves Django Admin CSS with HTTP 200 even when DEBUG is False."""
+    assert "whitenoise.middleware.WhiteNoiseMiddleware" in settings.MIDDLEWARE
     client = Client()
+    with override_settings(DEBUG=False):
+        response = client.get("/static/admin/css/base.css")
+    assert response.status_code == 200
+    assert "text/css" in response.headers["Content-Type"]
 
-    health_response = client.get("/api/health")
-    assert health_response.status_code == 200
-    assert health_response.json() == {"status": "ok"}
 
-    openapi_response = client.get("/api/openapi.json")
-    assert openapi_response.status_code == 200
-    schema = openapi_response.json()
-    assert schema["openapi"].startswith("3.1")
-    assert "/api/health" in schema["paths"]
+@pytest.mark.django_db
+def test_ninja_health_openapi_docs_and_admin_routes() -> None:
+    """Health is exempt from SSL redirect; OpenAPI/docs are 404 when DEBUG=False and 200 in dev."""
+    assert callable(application)
 
-    docs_response = client.get("/api/docs")
-    assert docs_response.status_code == 200
+    with override_settings(DEBUG=False, SECURE_SSL_REDIRECT=True):
+        prod_client = Client()
+        health_response = prod_client.get("/api/health")
+        assert health_response.status_code == 200
+        assert health_response.json() == {"status": "ok"}
 
-    admin_login_response = client.get("/admin/login/")
-    assert admin_login_response.status_code == 200
+        assert prod_client.get("/api/openapi.json", secure=True).status_code == 404
+        assert prod_client.get("/api/docs", secure=True).status_code == 404
+        assert prod_client.get("/admin/login/", secure=True).status_code == 200
+        assert prod_client.get("/api/does-not-exist", secure=True).status_code == 404
 
-    missing_response = client.get("/api/does-not-exist")
-    assert missing_response.status_code == 404
+    with override_settings(DEBUG=True, SECURE_SSL_REDIRECT=False):
+        dev_client = Client()
+        openapi_response = dev_client.get("/api/openapi.json")
+        assert openapi_response.status_code == 200
+        schema = openapi_response.json()
+        assert schema["openapi"].startswith("3.1")
+        assert "/api/health" in schema["paths"]
+
+        docs_response = dev_client.get("/api/docs")
+        assert docs_response.status_code == 200

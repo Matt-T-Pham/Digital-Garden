@@ -1,7 +1,26 @@
 """Main Django Ninja API router and OpenAPI 3.1 configuration."""
 
-from django.http import HttpRequest
+from collections.abc import Callable
+from functools import wraps
+from typing import Any
+
+from django.conf import settings
+from django.http import Http404, HttpRequest, HttpResponseBase
 from ninja import NinjaAPI, Schema
+
+
+def require_debug_for_docs(
+    view_func: Callable[..., HttpResponseBase],
+) -> Callable[..., HttpResponseBase]:
+    """Restrict interactive OpenAPI docs and raw schema endpoints to DEBUG mode."""
+
+    @wraps(view_func)
+    def _wrapped(request: HttpRequest, *args: Any, **kwargs: Any) -> HttpResponseBase:
+        if not settings.DEBUG:
+            raise Http404
+        return view_func(request, *args, **kwargs)
+
+    return _wrapped
 
 
 class HealthResponse(Schema):
@@ -16,6 +35,7 @@ api = NinjaAPI(
     description="Single-tenant portfolio and digital garden API powered by Django Ninja.",
     docs_url="/docs",
     openapi_url="/openapi.json",
+    docs_decorator=require_debug_for_docs,
 )
 
 

@@ -24,7 +24,26 @@ Digital-Garden/
 │   ├── devcontainer.json          # VS Code Dev Containers configuration
 │   └── docker-compose.dev.yml     # Local Django Ninja + SvelteKit Vite containers
 ├── backend/
+│   ├── core/
+│   │   ├── api.py                 # Django Ninja OpenAPI 3.1 router (DEBUG-gated docs)
+│   │   ├── settings.py            # SQLite WAL/IMMEDIATE, WhiteNoise, R2 & Access config
+│   │   ├── tests.py               # Core settings, PRAGMA, WhiteNoise & API tests
+│   │   ├── urls.py                # Routes /admin/ and /api/
+│   │   └── wsgi.py                # Gunicorn WSGI entrypoint
+│   ├── content/
+│   │   ├── management/commands/
+│   │   │   └── snapshot_db.py     # Daily SQLite VACUUM INTO cold-archive command
+│   │   ├── migrations/            # Schema, CheckConstraints, and FTS5 sync triggers
+│   │   ├── managers.py            # PublishedPostManager & sanitized FTS5 search
+│   │   ├── models.py              # Category, Tag, Post, PostTag, PostMedia
+│   │   └── tests.py               # Model, constraint, FTS5, snapshot & entrypoint tests
 │   ├── data/                      # Isolated SQLite directory (db.sqlite3 gitignored)
+│   ├── .dockerignore              # Excludes venv, caches & local SQLite artifacts
+│   ├── Dockerfile                 # Non-root (UID 10001) uv + Litestream v0.5.17 image
+│   ├── conftest.py                # Shared in-memory SQLite pytest fixture
+│   ├── entrypoint.sh              # Litestream restore, migrate, collectstatic & Gunicorn
+│   ├── litestream.yml             # Streams /app/data/db.sqlite3 WAL frames to R2
+│   ├── manage.py
 │   ├── pyproject.toml             # uv dependency manifest
 │   └── uv.lock                    # Deterministic Python lockfile
 ├── frontend/
@@ -34,7 +53,7 @@ Digital-Garden/
 └── README.md
 ```
 
-> **Important:** Never place `db.sqlite3` directly inside `backend/`. Production PaaS persistent volumes mount at `/app/data`, which maps to `backend/data/` locally.
+> **Important:** Never place `db.sqlite3` directly inside `backend/`. Production PaaS persistent volumes mount at `/app/data` (which maps to `backend/data/` locally) and must be writable by the non-root container user `appuser` (`UID 10001`).
 
 ## Prerequisites
 
@@ -142,7 +161,7 @@ Verify that SQLite inside the backend container supports `WAL` mode and `FTS5`:
 
 ```bash
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
-  uv run python -c "import sqlite3; con = sqlite3.connect(':memory:'); con.execute('CREATE VIRTUAL TABLE t USING fts5(body)'); print('SQLite + FTS5 OK:', sqlite3.sqlite_version)"
+  uv run --no-sync python -c "import sqlite3; con = sqlite3.connect(':memory:'); con.execute('CREATE VIRTUAL TABLE t USING fts5(body)'); print('SQLite + FTS5 OK:', sqlite3.sqlite_version)"
 ```
 
 Verify Node.js and the frontend toolchain (`openapi-typescript`, `vitest`, `svelte-check`):
@@ -156,7 +175,7 @@ docker compose -f .devcontainer/docker-compose.dev.yml exec frontend \
 
 Backend unit tests run automatically against a temporary **In-Memory SQLite** database (`DATABASES["default"]["TEST"]["NAME"] = ":memory:"` in `backend/core/settings.py`, plus the shared `in_memory_sqlite` fixture in `backend/conftest.py`). Running tests never mutates `backend/data/db.sqlite3`.
 
-Note: SQLite `:memory:` databases report `PRAGMA journal_mode` as `memory` by design; file-backed `WAL` mode and `VACUUM INTO` archival are tested separately using isolated `pytest` `tmp_path` directories that are automatically deleted after each test.
+Note: SQLite `:memory:` databases report `PRAGMA journal_mode` as `memory` by design; file-backed `WAL` mode, `IMMEDIATE` lock contention, and `VACUUM INTO` archival are tested separately using isolated `pytest` `tmp_path` directories that are automatically deleted after each test.
 
 Run the full Pytest unit test suite inside a running Docker Compose stack:
 
@@ -178,11 +197,17 @@ docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync pytest -v content/tests.py -k snapshot_db
 ```
 
-Run Ruff static analysis and Django system checks:
+Run Ruff linting, Ruff formatting verification, and Django system / production deployment checks:
 
 ```bash
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync ruff check .
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync ruff format --check .
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py check
+docker compose -f .devcontainer/docker-compose.dev.yml run --rm --no-deps \
+  -e DJANGO_DEBUG=false \
+  -e DJANGO_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
+  -e DJANGO_ALLOWED_HOSTS=garden.example.com \
+  backend uv run --no-sync python manage.py check --deploy --fail-level WARNING
 ```
 
 Run Django migrations, local cold snapshots, or management commands:

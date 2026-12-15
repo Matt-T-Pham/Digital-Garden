@@ -35,7 +35,7 @@ services:
           "CMD",
           "/workspace/backend/.venv/bin/python",
           "-c",
-          "from django.conf import settings; settings.configured or settings.configure(); import django, ninja, pydantic, jwt, cryptography, boto3, PIL",
+          "from django.conf import settings; settings.configured or settings.configure(); import django, ninja, pydantic, jwt, cryptography, boto3, PIL, whitenoise",
         ]
       interval: 5s
       timeout: 5s

@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+VENV_BIN="${UV_PROJECT_ENVIRONMENT:-/app/.venv}/bin"
+if [[ -d "${VENV_BIN}" ]]; then
+  export PATH="${VENV_BIN}:${PATH}"
+fi
+
 DB_PATH="${SQLITE_DB_PATH:-/app/data/db.sqlite3}"
 LITESTREAM_CONFIG="${LITESTREAM_CONFIG:-/app/litestream.yml}"
 PORT="${PORT:-8000}"
@@ -28,10 +33,10 @@ if [[ "${LITESTREAM_DISABLE:-false}" != "true" ]]; then
   fi
 fi
 
-uv run --no-sync python manage.py migrate --noinput
-uv run --no-sync python manage.py collectstatic --noinput
+python manage.py migrate --noinput
+python manage.py collectstatic --noinput
 
-GUNICORN_CMD="uv run --no-sync gunicorn core.wsgi:application --bind 0.0.0.0:${PORT} --workers ${GUNICORN_WORKERS} --threads ${GUNICORN_THREADS} --timeout 60 --access-logfile - --error-logfile -"
+GUNICORN_CMD="gunicorn core.wsgi:application --bind 0.0.0.0:${PORT} --workers ${GUNICORN_WORKERS} --threads ${GUNICORN_THREADS} --timeout 60 --access-logfile - --error-logfile -"
 
 if [[ "${LITESTREAM_DISABLE:-false}" == "true" ]]; then
   echo "WARNING: LITESTREAM_DISABLE=true; starting Gunicorn without Litestream replication."

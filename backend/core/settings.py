@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ from django.db.backends.signals import connection_created
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
+IS_TESTING = "pytest" in sys.modules
 
 
 def _env_bool(name: str, default: bool = False) -> bool:
@@ -27,18 +30,31 @@ def _env_list(name: str, default: list[str]) -> list[str]:
     return [item.strip() for item in raw.split(",") if item.strip()]
 
 
+def _resolve_secret_key(raw_key: str, *, debug: bool, is_testing: bool) -> str:
+    if not raw_key:
+        if debug or is_testing:
+            return "dev-and-test-only-ephemeral-secret-key-do-not-use-in-production-0123456789"
+        raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is false.")
+    if not debug and not is_testing:
+        if len(raw_key) < 50 or len(set(raw_key)) < 5 or raw_key.startswith("django-insecure-"):
+            raise ImproperlyConfigured(
+                "DJANGO_SECRET_KEY must be at least 50 characters with >=5 unique characters "
+                "and must not use the 'django-insecure-' prefix in production."
+            )
+    return raw_key
+
+
 DEBUG = _env_bool("DJANGO_DEBUG", default=False)
 
-SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", "")
-if not SECRET_KEY:
-    if DEBUG:
-        SECRET_KEY = "dev-insecure-local-key-change-in-prod"
-    else:
-        raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is false.")
+SECRET_KEY = _resolve_secret_key(
+    os.environ.get("DJANGO_SECRET_KEY", ""),
+    debug=DEBUG,
+    is_testing=IS_TESTING,
+)
 
 ALLOWED_HOSTS = _env_list(
     "DJANGO_ALLOWED_HOSTS",
-    default=["localhost", "127.0.0.1", "backend"] if DEBUG else [],
+    default=["localhost", "127.0.0.1", "backend"] if (DEBUG or IS_TESTING) else [],
 )
 
 CSRF_TRUSTED_ORIGINS = _env_list("DJANGO_CSRF_TRUSTED_ORIGINS", default=[])
@@ -55,6 +71,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -83,6 +100,7 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "core.wsgi.application"
 
+
 def _is_in_memory_sqlite(raw_path: str) -> bool:
     return raw_path == ":memory:" or "mode=memory" in raw_path
 
@@ -103,15 +121,26 @@ SQLITE_DB_PATH = _resolve_sqlite_db_name(
     os.environ.get("SQLITE_DB_PATH", str(DATA_DIR / "db.sqlite3"))
 )
 
+SQLITE_INIT_COMMAND = (
+    "PRAGMA journal_mode = WAL;"
+    "PRAGMA synchronous = NORMAL;"
+    "PRAGMA foreign_keys = ON;"
+    "PRAGMA busy_timeout = 5000;"
+)
+
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": SQLITE_DB_PATH,
+        "CONN_MAX_AGE": 0 if (DEBUG or IS_TESTING) else 60,
+        "CONN_HEALTH_CHECKS": True,
         "TEST": {
             "NAME": ":memory:",
         },
         "OPTIONS": {
             "timeout": 5,
+            "transaction_mode": "IMMEDIATE",
+            "init_command": SQLITE_INIT_COMMAND,
         },
     }
 }
@@ -146,9 +175,47 @@ USE_I18N = True
 USE_TZ = True
 
 STATIC_URL = "/static/"
-STATIC_ROOT = BASE_DIR / "staticfiles"
+if IS_TESTING and "DJANGO_STATIC_ROOT" not in os.environ:
+    STATIC_ROOT = Path(tempfile.gettempdir()) / "dg-test-staticfiles"
+    STATIC_ROOT.mkdir(parents=True, exist_ok=True)
+else:
+    STATIC_ROOT = Path(os.environ.get("DJANGO_STATIC_ROOT", str(BASE_DIR / "staticfiles")))
+
+WHITENOISE_USE_FINDERS = DEBUG or IS_TESTING
+
+STORAGES = {
+    "default": {
+        "BACKEND": "django.core.files.storage.FileSystemStorage",
+    },
+    "staticfiles": {
+        "BACKEND": (
+            "django.contrib.staticfiles.storage.StaticFilesStorage"
+            if (DEBUG or IS_TESTING)
+            else "whitenoise.storage.CompressedManifestStaticFilesStorage"
+        ),
+    },
+}
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# Production HTTPS, proxy, and cookie security settings (behind Cloudflare / PaaS TLS termination)
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SESSION_COOKIE_SECURE = not DEBUG
+CSRF_COOKIE_SECURE = not DEBUG
+SECURE_SSL_REDIRECT = _env_bool(
+    "DJANGO_SECURE_SSL_REDIRECT",
+    default=(not DEBUG and not IS_TESTING),
+)
+SECURE_REDIRECT_EXEMPT = [r"^api/health$"]
+SECURE_HSTS_SECONDS = int(
+    os.environ.get("DJANGO_SECURE_HSTS_SECONDS", "0" if DEBUG else "31536000")
+)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = _env_bool(
+    "DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS",
+    default=not DEBUG,
+)
+SECURE_HSTS_PRELOAD = _env_bool("DJANGO_SECURE_HSTS_PRELOAD", default=not DEBUG)
 
 # Cloudflare R2 object storage settings (used by cold snapshots & direct media uploads)
 R2_ACCOUNT_ID = os.environ.get("R2_ACCOUNT_ID", "")

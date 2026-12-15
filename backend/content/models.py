@@ -10,16 +10,28 @@ from django.utils import timezone
 
 from content.managers import PublishedPostManager
 
-_MARKDOWN_NOISE_RE = re.compile(
-    r"(```[\s\S]*?```|`[^`]*`|!\[[^\]]*\]\([^)]*\)|\[([^\]]+)\]\([^)]*\)|[#>*_~:-]+)"
-)
+_FENCED_CODE_RE = re.compile(r"```[\s\S]*?```|~~~[\s\S]*?~~~")
+_DIRECTIVE_FENCE_RE = re.compile(r"^\s*:{3,}.*$", re.MULTILINE)
+_IMAGE_RE = re.compile(r"!\[[^\]]*\]\([^)]*\)")
+_LINK_RE = re.compile(r"\[([^\]]+)\]\([^)]*\)")
+_INLINE_CODE_RE = re.compile(r"`([^`]+)`")
+_HTML_TAG_RE = re.compile(r"<[^>]+>")
+_BLOCK_MARKER_RE = re.compile(r"^\s*(?:#{1,6}\s+|>\s*|[-*+]\s+)", re.MULTILINE)
+_EMPHASIS_RE = re.compile(r"(\*\*|__|~~|\*)")
 _WHITESPACE_RE = re.compile(r"\s+")
 
 
 def generate_plain_excerpt(markdown_text: str, max_length: int = 500) -> str:
     """Collapse Markdown body into a clean plain-text excerpt bounded by max_length."""
-    stripped = _MARKDOWN_NOISE_RE.sub(lambda m: m.group(2) or " ", markdown_text)
-    normalized = _WHITESPACE_RE.sub(" ", stripped).strip()
+    text = _FENCED_CODE_RE.sub(" ", markdown_text)
+    text = _DIRECTIVE_FENCE_RE.sub(" ", text)
+    text = _IMAGE_RE.sub(" ", text)
+    text = _LINK_RE.sub(r"\1", text)
+    text = _INLINE_CODE_RE.sub(r"\1", text)
+    text = _HTML_TAG_RE.sub(" ", text)
+    text = _BLOCK_MARKER_RE.sub(" ", text)
+    text = _EMPHASIS_RE.sub("", text)
+    normalized = _WHITESPACE_RE.sub(" ", text).strip()
     if len(normalized) <= max_length:
         return normalized
     return normalized[: max_length - 1].rstrip() + "…"
@@ -98,6 +110,18 @@ class Post(models.Model):
     class Meta:
         db_table = "Post"
         ordering = ["-published_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(is_draft=True)
+                    | (
+                        models.Q(published_at__isnull=False)
+                        & models.Q(published_local_date__isnull=False)
+                    )
+                ),
+                name="chk_post_published_dates_required",
+            ),
+        ]
         indexes = [
             models.Index(
                 fields=["is_draft", "-published_at"],
@@ -113,10 +137,43 @@ class Post(models.Model):
             ),
         ]
 
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._loaded_content_markdown: str | None = self.__dict__.get("content_markdown")
+        self._loaded_excerpt: str | None = self.__dict__.get("excerpt")
+
+    def refresh_from_db(self, *args: Any, **kwargs: Any) -> None:
+        super().refresh_from_db(*args, **kwargs)
+        if "content_markdown" in self.__dict__:
+            self._loaded_content_markdown = self.__dict__["content_markdown"]
+        if "excerpt" in self.__dict__:
+            self._loaded_excerpt = self.__dict__["excerpt"]
+
     def save(self, *args: Any, **kwargs: Any) -> None:
-        if not self.excerpt and self.content_markdown:
-            self.excerpt = generate_plain_excerpt(self.content_markdown)
+        if "content_markdown" in self.__dict__ and "excerpt" in self.__dict__:
+            previous_auto = (
+                generate_plain_excerpt(self._loaded_content_markdown)
+                if self._loaded_content_markdown
+                else ""
+            )
+            should_recompute = not self.excerpt or (
+                self._loaded_content_markdown is not None
+                and self.content_markdown != self._loaded_content_markdown
+                and self.excerpt == self._loaded_excerpt
+                and self._loaded_excerpt == previous_auto
+            )
+            if should_recompute:
+                self.excerpt = (
+                    generate_plain_excerpt(self.content_markdown) if self.content_markdown else ""
+                )
+                update_fields = kwargs.get("update_fields")
+                if update_fields is not None and "excerpt" not in update_fields:
+                    kwargs["update_fields"] = [*update_fields, "excerpt"]
         super().save(*args, **kwargs)
+        if "content_markdown" in self.__dict__:
+            self._loaded_content_markdown = self.__dict__["content_markdown"]
+        if "excerpt" in self.__dict__:
+            self._loaded_excerpt = self.__dict__["excerpt"]
 
     def __str__(self) -> str:
         return self.title
@@ -163,6 +220,12 @@ class PostMedia(models.Model):
     class Meta:
         db_table = "Post_Media"
         ordering = ["-created_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(width__gt=0, height__gt=0),
+                name="chk_post_media_positive_dimensions",
+            ),
+        ]
 
     def __str__(self) -> str:
         return self.r2_object_key
