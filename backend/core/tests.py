@@ -248,16 +248,25 @@ def test_whitenoise_serves_admin_static_assets_when_debug_false() -> None:
     client = Client()
     with override_settings(DEBUG=False):
         response = client.get("/static/admin/css/base.css")
-    assert response.status_code == 200
-    assert "text/css" in response.headers["Content-Type"]
+    try:
+        assert response.status_code == 200
+        assert "text/css" in response.headers["Content-Type"]
+    finally:
+        response.close()
 
 
 @pytest.mark.django_db
 def test_ninja_health_openapi_docs_and_admin_routes() -> None:
-    """Health is exempt from SSL redirect; OpenAPI/docs are 404 when DEBUG=False and 200 in dev."""
+    """Health is public/exempt; OpenAPI/docs are 404 in prod; anonymous /admin/ is 403."""
     assert callable(application)
 
-    with override_settings(DEBUG=False, SECURE_SSL_REDIRECT=True):
+    with override_settings(
+        DEBUG=False,
+        SECURE_SSL_REDIRECT=True,
+        CF_ACCESS_TEAM_DOMAIN="garden.cloudflareaccess.com",
+        CF_ACCESS_AUD="test-aud-tag",
+        CF_ACCESS_BYPASS_LOCAL=False,
+    ):
         prod_client = Client()
         health_response = prod_client.get("/api/health")
         assert health_response.status_code == 200
@@ -265,10 +274,14 @@ def test_ninja_health_openapi_docs_and_admin_routes() -> None:
 
         assert prod_client.get("/api/openapi.json", secure=True).status_code == 404
         assert prod_client.get("/api/docs", secure=True).status_code == 404
-        assert prod_client.get("/admin/login/", secure=True).status_code == 200
+        assert prod_client.get("/admin/login/", secure=True).status_code == 403
         assert prod_client.get("/api/does-not-exist", secure=True).status_code == 404
 
-    with override_settings(DEBUG=True, SECURE_SSL_REDIRECT=False):
+    with override_settings(
+        DEBUG=True,
+        SECURE_SSL_REDIRECT=False,
+        CF_ACCESS_BYPASS_LOCAL=True,
+    ):
         dev_client = Client()
         openapi_response = dev_client.get("/api/openapi.json")
         assert openapi_response.status_code == 200
@@ -278,3 +291,263 @@ def test_ninja_health_openapi_docs_and_admin_routes() -> None:
 
         docs_response = dev_client.get("/api/docs")
         assert docs_response.status_code == 200
+        assert dev_client.get("/admin/login/").status_code == 200
+
+
+def _generate_rsa_jwk_pair(kid: str = "cf-key-1") -> tuple[object, dict[str, object]]:
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from jwt.algorithms import RSAAlgorithm
+
+    private_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    jwk_dict = RSAAlgorithm.to_jwk(private_key.public_key(), as_dict=True)
+    jwk_dict["kid"] = kid
+    jwk_dict["use"] = "sig"
+    jwk_dict["alg"] = "RS256"
+    return private_key, jwk_dict
+
+
+def test_requires_cf_access_route_matrix() -> None:
+    """Only /admin/* and mutating /api/* methods require Cloudflare Access verification."""
+    from core.middleware import normalize_team_issuer, requires_cf_access
+
+    assert normalize_team_issuer("myteam.cloudflareaccess.com/") == (
+        "https://myteam.cloudflareaccess.com"
+    )
+    assert normalize_team_issuer("https://myteam.cloudflareaccess.com/") == (
+        "https://myteam.cloudflareaccess.com"
+    )
+
+    assert requires_cf_access("/admin", "GET") is True
+    assert requires_cf_access("/admin/login/", "GET") is True
+    assert requires_cf_access("/admin/content/post/add/", "POST") is True
+    assert requires_cf_access("/api/posts/", "POST") is True
+    assert requires_cf_access("/api/posts/1", "PUT") is True
+    assert requires_cf_access("/api/posts/1", "PATCH") is True
+    assert requires_cf_access("/api/posts/1", "DELETE") is True
+
+    assert requires_cf_access("/api/health", "GET") is False
+    assert requires_cf_access("/api/posts/", "HEAD") is False
+    assert requires_cf_access("/api/posts/", "OPTIONS") is False
+    assert requires_cf_access("/static/admin/css/base.css", "GET") is False
+    assert requires_cf_access("/", "GET") is False
+
+
+@pytest.mark.django_db
+def test_cf_access_middleware_verifies_valid_rs256_jwt_and_attaches_claims() -> None:
+    """Valid RS256 Cf-Access-Jwt-Assertion grants access and attaches claims to request."""
+    from unittest.mock import patch
+
+    import jwt
+    from django.http import HttpResponse
+    from django.test import RequestFactory
+
+    from core.middleware import CloudflareAccessMiddleware, get_jwk_client
+
+    get_jwk_client.cache_clear()
+    private_key, jwk_dict = _generate_rsa_jwk_pair(kid="cf-key-valid")
+    now = int(time.time())
+    token = jwt.encode(
+        {
+            "aud": ["garden-aud-123"],
+            "iss": "https://garden.cloudflareaccess.com",
+            "sub": "creator-uuid-1",
+            "email": "creator@example.com",
+            "iat": now - 10,
+            "exp": now + 300,
+        },
+        private_key,
+        algorithm="RS256",
+        headers={"kid": "cf-key-valid"},
+    )
+
+    with (
+        override_settings(
+            DEBUG=False,
+            SECURE_SSL_REDIRECT=False,
+            CF_ACCESS_TEAM_DOMAIN="garden.cloudflareaccess.com",
+            CF_ACCESS_AUD="garden-aud-123",
+            CF_ACCESS_BYPASS_LOCAL=False,
+        ),
+        patch("jwt.PyJWKClient.fetch_data", return_value={"keys": [jwk_dict]}),
+    ):
+        client = Client()
+        response = client.get(
+            "/admin/login/",
+            headers={"Cf-Access-Jwt-Assertion": token},
+        )
+        assert response.status_code == 200
+
+        captured: dict[str, object] = {}
+
+        def downstream(req: object) -> HttpResponse:
+            captured["claims"] = getattr(req, "cf_access_claims", None)
+            captured["email"] = getattr(req, "cf_access_email", None)
+            return HttpResponse("ok")
+
+        rf = RequestFactory()
+        request = rf.post("/api/media/presign", headers={"Cf-Access-Jwt-Assertion": token})
+        mw_response = CloudflareAccessMiddleware(downstream)(request)
+        assert mw_response.status_code == 200
+        assert captured["email"] == "creator@example.com"
+        assert isinstance(captured["claims"], dict)
+        assert captured["claims"]["sub"] == "creator-uuid-1"
+    get_jwk_client.cache_clear()
+
+
+@pytest.mark.django_db
+def test_cf_access_middleware_rejects_invalid_expired_and_forged_jwts() -> None:
+    """Missing, expired, wrong aud/iss, forged key, unknown kid, and HS256 tokens return 403."""
+    from unittest.mock import patch
+
+    import jwt
+
+    from core.middleware import get_jwk_client
+
+    get_jwk_client.cache_clear()
+    private_key, jwk_dict = _generate_rsa_jwk_pair(kid="cf-key-real")
+    attacker_key, _ = _generate_rsa_jwk_pair(kid="cf-key-real")
+    now = int(time.time())
+    base_claims = {
+        "aud": ["garden-aud-123"],
+        "iss": "https://garden.cloudflareaccess.com",
+        "sub": "creator-uuid-1",
+        "email": "creator@example.com",
+        "iat": now - 60,
+        "exp": now + 300,
+    }
+
+    bad_tokens = [
+        # Expired
+        jwt.encode(
+            {**base_claims, "exp": now - 10},
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "cf-key-real"},
+        ),
+        # Wrong audience
+        jwt.encode(
+            {**base_claims, "aud": ["wrong-aud"]},
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "cf-key-real"},
+        ),
+        # Wrong issuer
+        jwt.encode(
+            {**base_claims, "iss": "https://evil.cloudflareaccess.com"},
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "cf-key-real"},
+        ),
+        # Forged signature with attacker RSA key claiming valid kid
+        jwt.encode(
+            base_claims,
+            attacker_key,
+            algorithm="RS256",
+            headers={"kid": "cf-key-real"},
+        ),
+        # Unknown kid
+        jwt.encode(
+            base_claims,
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "unknown-kid"},
+        ),
+        # Algorithm confusion (HS256)
+        jwt.encode(
+            base_claims,
+            "shared-secret-attempt-for-hs256-confusion-test",
+            algorithm="HS256",
+            headers={"kid": "cf-key-real"},
+        ),
+    ]
+
+    with (
+        override_settings(
+            DEBUG=False,
+            SECURE_SSL_REDIRECT=False,
+            CF_ACCESS_TEAM_DOMAIN="https://garden.cloudflareaccess.com",
+            CF_ACCESS_AUD="garden-aud-123",
+            CF_ACCESS_BYPASS_LOCAL=False,
+        ),
+        patch("jwt.PyJWKClient.fetch_data", return_value={"keys": [jwk_dict]}),
+    ):
+        client = Client()
+        # Missing header on admin and mutating API routes
+        assert client.get("/admin/login/").status_code == 403
+        assert client.post("/api/health").status_code == 403
+
+        for token in bad_tokens:
+            res = client.get("/admin/login/", headers={"Cf-Access-Jwt-Assertion": token})
+            assert res.status_code == 403
+            mut_res = client.post("/api/health", headers={"Cf-Access-Jwt-Assertion": token})
+            assert mut_res.status_code == 403
+    get_jwk_client.cache_clear()
+
+
+@pytest.mark.django_db
+def test_cf_access_middleware_fails_closed_on_misconfig_network_error_and_prod_bypass() -> None:
+    """Middleware fails closed (503/403) when misconfigured, JWKS fails, or DEBUG=False."""
+    from unittest.mock import patch
+
+    import jwt
+    from jwt.exceptions import PyJWKClientConnectionError
+
+    from core.middleware import get_jwk_client
+
+    get_jwk_client.cache_clear()
+    client = Client()
+
+    # 1. Missing CF_ACCESS_TEAM_DOMAIN / CF_ACCESS_AUD fails closed with 503
+    with override_settings(
+        DEBUG=False,
+        SECURE_SSL_REDIRECT=False,
+        CF_ACCESS_TEAM_DOMAIN="",
+        CF_ACCESS_AUD="",
+        CF_ACCESS_BYPASS_LOCAL=True,  # Must be ignored when DEBUG=False
+    ):
+        assert client.get("/admin/login/").status_code == 503
+        assert client.post("/api/health").status_code == 503
+
+    # 2. DEBUG=False + CF_ACCESS_BYPASS_LOCAL=True NEVER bypasses verification
+    with override_settings(
+        DEBUG=False,
+        SECURE_SSL_REDIRECT=False,
+        CF_ACCESS_TEAM_DOMAIN="garden.cloudflareaccess.com",
+        CF_ACCESS_AUD="garden-aud-123",
+        CF_ACCESS_BYPASS_LOCAL=True,
+    ):
+        assert client.get("/admin/login/").status_code == 403
+
+    # 3. Upstream JWKS connection failure returns 503 (fail closed)
+    private_key, _ = _generate_rsa_jwk_pair(kid="cf-key-net")
+    now = int(time.time())
+    token = jwt.encode(
+        {
+            "aud": ["garden-aud-123"],
+            "iss": "https://garden.cloudflareaccess.com",
+            "sub": "creator-uuid-1",
+            "iat": now - 10,
+            "exp": now + 300,
+        },
+        private_key,
+        algorithm="RS256",
+        headers={"kid": "cf-key-net"},
+    )
+    with (
+        override_settings(
+            DEBUG=False,
+            SECURE_SSL_REDIRECT=False,
+            CF_ACCESS_TEAM_DOMAIN="garden.cloudflareaccess.com",
+            CF_ACCESS_AUD="garden-aud-123",
+            CF_ACCESS_BYPASS_LOCAL=False,
+        ),
+        patch(
+            "jwt.PyJWKClient.fetch_data",
+            side_effect=PyJWKClientConnectionError("certs endpoint unreachable"),
+        ),
+    ):
+        assert (
+            client.get("/admin/login/", headers={"Cf-Access-Jwt-Assertion": token}).status_code
+            == 503
+        )
+    get_jwk_client.cache_clear()

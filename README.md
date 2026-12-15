@@ -26,8 +26,9 @@ Digital-Garden/
 ├── backend/
 │   ├── core/
 │   │   ├── api.py                 # Django Ninja OpenAPI 3.1 router (DEBUG-gated docs)
+│   │   ├── middleware.py          # Verifies Cf-Access-Jwt-Assertion header at origin
 │   │   ├── settings.py            # SQLite WAL/IMMEDIATE, WhiteNoise, R2 & Access config
-│   │   ├── tests.py               # Core settings, PRAGMA, WhiteNoise & API tests
+│   │   ├── tests.py               # Core settings, PRAGMA, WhiteNoise, Access & API tests
 │   │   ├── urls.py                # Routes /admin/ and /api/
 │   │   └── wsgi.py                # Gunicorn WSGI entrypoint
 │   ├── content/
@@ -269,7 +270,7 @@ Promotion path: `feature/*` or `fix/*` -> `development` -> `uat` -> `main`.
 - [x] **Step 1.3:** Litestream Replication & Cold Snapshot Pipeline (`backend/litestream.yml`, `backend/entrypoint.sh`, `backend/Dockerfile`, `snapshot_db.py`)
 - [x] **Step 2.1:** Core Taxonomy & Post Models (`Category`, `Tag`, `Post`, `PostTag`, `PostMedia`, `PublishedPostManager`, `published_month_day`)
 - [x] **Step 2.2:** SQLite FTS5 Virtual Table & Sync Triggers (`0002_fts5_search.py`, `Post_Search`, guarded `post_ai`/`post_ad`/`post_au`)
-- [ ] **Step 2.3:** Cloudflare Access Zero-Trust Origin Middleware
+- [x] **Step 2.3:** Cloudflare Access Zero-Trust Origin Middleware (`backend/core/middleware.py`, RS256 JWKS verification)
 - [ ] **Phase 3:** Django Ninja API & Direct-to-R2 Authoring Pipeline
 - [ ] **Phase 4:** SvelteKit Frontend, Type Sync & Runtime Markdown AST
 - [ ] **Phase 5:** Cozy-Tech UI System, Edge Caching & Syndication
