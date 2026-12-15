@@ -228,6 +228,7 @@ R2_ENDPOINT_URL = os.environ.get(
     "R2_ENDPOINT_URL",
     f"https://{R2_ACCOUNT_ID}.r2.cloudflarestorage.com" if R2_ACCOUNT_ID else "",
 )
+R2_MAX_UPLOAD_BYTES = int(os.environ.get("R2_MAX_UPLOAD_BYTES", str(20 * 1024 * 1024)))
 
 # Cloudflare Zero Trust (Access) origin verification settings
 CF_ACCESS_TEAM_DOMAIN = os.environ.get("CF_ACCESS_TEAM_DOMAIN", "").rstrip("/")

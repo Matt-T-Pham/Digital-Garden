@@ -723,6 +723,8 @@ def test_openapi_3_1_schema_exposes_all_public_read_endpoints_in_debug_mode() ->
         "/api/taxonomy/",
         "/api/on-this-day/",
         "/api/search/",
+        "/api/media/presign/",
+        "/api/media/",
     ):
         assert path in schema["paths"]
 
@@ -732,8 +734,352 @@ def test_openapi_3_1_schema_exposes_all_public_read_endpoints_in_debug_mode() ->
         "PostDetailOut",
         "PostSummaryOut",
         "PostMediaOut",
+        "PresignMediaIn",
+        "PresignMediaOut",
+        "PostMediaCreateIn",
+        "CameraMetadataIn",
         "OnThisDayResponseOut",
         "SearchResponseOut",
         "TaxonomyOut",
     ):
         assert schema_name in component_schemas
+
+
+@pytest.mark.django_db
+def test_api_media_presign_enforces_auth_csrf_mime_size_and_60s_s3v4_signature() -> None:
+    """POST /api/media/presign/ enforces Access+Staff+CSRF, MIME allowlist, ceiling & 60s S3v4."""
+    from urllib.parse import parse_qs, urlparse
+
+    from django.contrib.auth import get_user_model
+    from django.test import Client
+
+    user_model = get_user_model()
+    staff_user = user_model.objects.create_user(
+        username="creator",
+        email="creator@example.com",
+        password="test-password-123!",
+        is_staff=True,
+    )
+    regular_user = user_model.objects.create_user(
+        username="reader",
+        email="reader@example.com",
+        password="test-password-123!",
+        is_staff=False,
+    )
+
+    r2_settings = {
+        "DEBUG": True,
+        "CF_ACCESS_BYPASS_LOCAL": True,
+        "SECURE_SSL_REDIRECT": False,
+        "R2_BUCKET_NAME": "digital-garden-media",
+        "R2_ENDPOINT_URL": "https://acct123.r2.cloudflarestorage.com",
+        "R2_ACCESS_KEY_ID": "test-access-key",
+        "R2_SECRET_ACCESS_KEY": "test-secret-key",
+        "R2_PUBLIC_BASE_URL": "https://media.example.com",
+        "R2_MAX_UPLOAD_BYTES": 1024 * 1024,
+    }
+
+    # 1. Missing Cloudflare Access JWT is blocked by middleware (403) before Django Ninja.
+    with override_settings(
+        **{
+            **r2_settings,
+            "DEBUG": False,
+            "CF_ACCESS_BYPASS_LOCAL": False,
+            "CF_ACCESS_TEAM_DOMAIN": "https://team.cloudflareaccess.com",
+            "CF_ACCESS_AUD": "aud-tag-123",
+        }
+    ):
+        anon = Client()
+        blocked = anon.post(
+            "/api/media/presign/",
+            data={"filename": "dive.webp", "content_type": "image/webp", "content_length": 1024},
+            content_type="application/json",
+        )
+        assert blocked.status_code == 403
+
+    # 2. Unauthenticated or non-staff session under valid Access context gets 401.
+    with override_settings(**r2_settings):
+        anon = Client()
+        unauth = anon.post(
+            "/api/media/presign/",
+            data={"filename": "dive.webp", "content_type": "image/webp", "content_length": 1024},
+            content_type="application/json",
+        )
+        assert unauth.status_code == 401
+
+        non_staff_client = Client()
+        non_staff_client.force_login(regular_user)
+        forbidden = non_staff_client.post(
+            "/api/media/presign/",
+            data={"filename": "dive.webp", "content_type": "image/webp", "content_length": 1024},
+            content_type="application/json",
+        )
+        assert forbidden.status_code == 401
+
+        # 3. CSRF enforcement blocks staff POST without X-CSRFToken.
+        csrf_client = Client(enforce_csrf_checks=True)
+        csrf_client.force_login(staff_user)
+        missing_csrf = csrf_client.post(
+            "/api/media/presign/",
+            data={"filename": "dive.webp", "content_type": "image/webp", "content_length": 1024},
+            content_type="application/json",
+        )
+        assert missing_csrf.status_code == 403
+
+        # 4. Authenticated staff request issues a real S3v4 60s PUT URL signing MIME + length.
+        staff_client = Client()
+        staff_client.force_login(staff_user)
+        ok_res = staff_client.post(
+            "/api/media/presign/",
+            data={
+                "filename": "../../Monterey Reef Dive!.JPG",
+                "content_type": "image/webp",
+                "content_length": 54321,
+            },
+            content_type="application/json",
+        )
+        assert ok_res.status_code == 200
+        body = ok_res.json()
+        assert body["expires_in"] == 60
+        assert body["required_headers"] == {"Content-Type": "image/webp"}
+        assert body["r2_object_key"].startswith("media/")
+        assert body["r2_object_key"].endswith("-monterey-reef-dive.webp")
+        assert ".." not in body["r2_object_key"]
+        assert body["public_url"] == f"https://media.example.com/{body['r2_object_key']}"
+
+        parsed = urlparse(body["upload_url"])
+        query = parse_qs(parsed.query)
+        assert parsed.scheme == "https"
+        assert parsed.netloc == "acct123.r2.cloudflarestorage.com"
+        assert query["X-Amz-Algorithm"] == ["AWS4-HMAC-SHA256"]
+        assert query["X-Amz-Expires"] == ["60"]
+        signed_headers = set(query["X-Amz-SignedHeaders"][0].split(";"))
+        assert {"host", "content-type", "content-length"}.issubset(signed_headers)
+
+        # 5. Disallowed MIME type and oversized payloads are rejected.
+        bad_mime = staff_client.post(
+            "/api/media/presign/",
+            data={
+                "filename": "xss.svg",
+                "content_type": "image/svg+xml",
+                "content_length": 512,
+            },
+            content_type="application/json",
+        )
+        assert bad_mime.status_code == 422
+
+        too_large = staff_client.post(
+            "/api/media/presign/",
+            data={
+                "filename": "huge.jpg",
+                "content_type": "image/jpeg",
+                "content_length": 2 * 1024 * 1024,
+            },
+            content_type="application/json",
+        )
+        assert too_large.status_code == 400
+
+    # 6. Missing R2 credentials fail closed with 503.
+    with override_settings(**{**r2_settings, "R2_BUCKET_NAME": ""}):
+        staff_client = Client()
+        staff_client.force_login(staff_user)
+        unconfigured = staff_client.post(
+            "/api/media/presign/",
+            data={"filename": "dive.webp", "content_type": "image/webp", "content_length": 1024},
+            content_type="application/json",
+        )
+        assert unconfigured.status_code == 503
+
+
+@pytest.mark.django_db
+def test_api_media_registration_validates_allowlist_and_prevents_sensitive_exif_fields() -> None:
+    """POST /api/media/ persists Zero-CLS metadata and rejects GPS/serial EXIF keys."""
+    from django.contrib.auth import get_user_model
+    from django.test import Client
+
+    user_model = get_user_model()
+    staff_user = user_model.objects.create_user(
+        username="editor",
+        password="test-password-123!",
+        is_staff=True,
+    )
+    category = Category.objects.create(slug="photography", name="Photography", icon_key="camera")
+    post = Post.objects.create(
+        title="Kelp Forest Macro",
+        slug="kelp-forest-macro",
+        content_markdown="Macro test post.",
+        category=category,
+        is_draft=True,
+    )
+    valid_key = "media/2026/12/0123456789abcdef0123456789abcdef-kelp-forest.webp"
+
+    with override_settings(
+        DEBUG=True,
+        CF_ACCESS_BYPASS_LOCAL=True,
+        SECURE_SSL_REDIRECT=False,
+        R2_PUBLIC_BASE_URL="https://media.example.com/",
+    ):
+        client = Client()
+        client.force_login(staff_user)
+
+        # Sensitive EXIF keys (GPS, serial number) are strictly forbidden by CameraMetadataIn.
+        rejected_exif = client.post(
+            "/api/media/",
+            data={
+                "post_id": post.id,
+                "r2_object_key": valid_key,
+                "width": 1920,
+                "height": 1280,
+                "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+                "camera_metadata_json": {
+                    "make": "Fujifilm",
+                    "gps_latitude": 36.6002,
+                    "serial_number": "SN-99999",
+                },
+            },
+            content_type="application/json",
+        )
+        assert rejected_exif.status_code == 422
+
+        # Path traversal / invalid prefix keys are rejected.
+        bad_key = client.post(
+            "/api/media/",
+            data={
+                "r2_object_key": "snapshots/cold/db.sqlite3.gz",
+                "width": 1920,
+                "height": 1280,
+                "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+            },
+            content_type="application/json",
+        )
+        assert bad_key.status_code == 400
+
+        # Valid registration persists allowlisted exposure metadata and derives public_url.
+        created = client.post(
+            "/api/media/",
+            data={
+                "post_id": post.id,
+                "r2_object_key": valid_key,
+                "width": 1920,
+                "height": 1280,
+                "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+                "alt_text": "Kelp canopy at dusk",
+                "camera_metadata_json": {
+                    "make": "Fujifilm",
+                    "model": "X-T5",
+                    "lens_model": "XF35mmF1.4 R",
+                    "focal_length_mm": 35.0,
+                    "aperture_f": 2.0,
+                    "shutter_speed": "1/500",
+                    "iso": 200,
+                },
+            },
+            content_type="application/json",
+        )
+        assert created.status_code == 201
+        payload = created.json()
+        assert payload["public_url"] == f"https://media.example.com/{valid_key}"
+        assert payload["camera_metadata_json"] == {
+            "make": "Fujifilm",
+            "model": "X-T5",
+            "lens_model": "XF35mmF1.4 R",
+            "focal_length_mm": 35.0,
+            "aperture_f": 2.0,
+            "shutter_speed": "1/500",
+            "iso": 200,
+        }
+
+        # Duplicate r2_object_key returns 409 Conflict.
+        duplicate = client.post(
+            "/api/media/",
+            data={
+                "r2_object_key": valid_key,
+                "width": 1920,
+                "height": 1280,
+                "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+            },
+            content_type="application/json",
+        )
+        assert duplicate.status_code == 409
+
+        # Unknown post_id returns 404.
+        missing_post = client.post(
+            "/api/media/",
+            data={
+                "post_id": 999999,
+                "r2_object_key": "media/2026/12/abcdef0123456789abcdef0123456789-reef.webp",
+                "width": 1920,
+                "height": 1280,
+                "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+            },
+            content_type="application/json",
+        )
+        assert missing_post.status_code == 404
+
+
+@pytest.mark.django_db
+def test_admin_post_editor_renders_r2_dropzone_and_auto_links_uploaded_media() -> None:
+    """Django Admin Post form renders r2_uploader.js dropzone and links referenced PostMedia."""
+    from django.contrib.admin.sites import AdminSite
+    from django.contrib.auth import get_user_model
+    from django.test import Client, RequestFactory
+
+    from content.admin import PostAdmin
+
+    user_model = get_user_model()
+    superuser = user_model.objects.create_superuser(
+        username="admin",
+        email="admin@example.com",
+        password="admin-password-123!",
+    )
+    category = Category.objects.create(slug="scuba", name="Scuba", icon_key="waves")
+    post = Post.objects.create(
+        title="Point Lobos Dive",
+        slug="point-lobos-dive",
+        content_markdown="Initial log.",
+        category=category,
+        is_draft=True,
+    )
+
+    with override_settings(
+        DEBUG=True,
+        CF_ACCESS_BYPASS_LOCAL=True,
+        SECURE_SSL_REDIRECT=False,
+    ):
+        client = Client()
+        client.force_login(superuser)
+
+        add_res = client.get("/admin/content/post/add/")
+        assert add_res.status_code == 200
+        add_html = add_res.content.decode("utf-8")
+        assert "data-r2-dropzone" in add_html
+        assert 'data-presign-url="/api/media/presign/"' in add_html
+        assert 'data-register-url="/api/media/"' in add_html
+        assert "content/js/r2_uploader.js" in add_html
+
+        change_res = client.get(f"/admin/content/post/{post.id}/change/")
+        assert change_res.status_code == 200
+        change_html = change_res.content.decode("utf-8")
+        assert f'data-post-id="{post.id}"' in change_html
+
+    # Unattached PostMedia uploaded while drafting is auto-linked on PostAdmin.save_model.
+    media_url = (
+        "https://media.example.com/media/2026/12/fedcba9876543210fedcba9876543210-lobos.webp"
+    )
+    unlinked = PostMedia.objects.create(
+        post=None,
+        r2_object_key="media/2026/12/fedcba9876543210fedcba9876543210-lobos.webp",
+        public_url=media_url,
+        width=2048,
+        height=1365,
+        blurhash="LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+    )
+    post.content_markdown = f"Great visibility.\n\n![Point Lobos]({media_url})\n"
+
+    req = RequestFactory().post(f"/admin/content/post/{post.id}/change/")
+    req.user = superuser
+    post_admin = PostAdmin(Post, AdminSite())
+    post_admin.save_model(req, post, form=None, change=True)
+
+    unlinked.refresh_from_db()
+    assert unlinked.post_id == post.id

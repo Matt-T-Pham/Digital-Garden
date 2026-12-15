@@ -35,11 +35,14 @@ Digital-Garden/
 │   │   ├── management/commands/
 │   │   │   └── snapshot_db.py     # Daily SQLite VACUUM INTO cold-archive command
 │   │   ├── migrations/            # Schema, CheckConstraints, and FTS5 sync triggers
-│   │   ├── api.py                 # Feed, On-This-Day & FTS5 search Ninja endpoints
+│   │   ├── static/content/js/
+│   │   │   └── r2_uploader.js     # Client-side EXIF scrubber, BlurHash & R2 dropzone
+│   │   ├── admin.py               # Markdown editor + custom R2 upload widget hook
+│   │   ├── api.py                 # Feed, On-This-Day, FTS5 search & R2 presign API
 │   │   ├── managers.py            # PublishedPostManager & sanitized FTS5 search
 │   │   ├── models.py              # Category, Tag, Post, PostTag, PostMedia
 │   │   ├── schemas.py             # Pydantic schemas for OpenAPI 3.1 export
-│   │   └── tests.py               # Model, constraint, FTS5, API & snapshot tests
+│   │   └── tests.py               # Model, constraint, FTS5, API, R2 & admin tests
 │   ├── data/                      # Isolated SQLite directory (db.sqlite3 gitignored)
 │   ├── .dockerignore              # Excludes venv, caches & local SQLite artifacts
 │   ├── Dockerfile                 # Non-root (UID 10001) uv + Litestream v0.5.17 image
@@ -274,6 +277,6 @@ Promotion path: `feature/*` or `fix/*` -> `development` -> `uat` -> `main`.
 - [x] **Step 2.2:** SQLite FTS5 Virtual Table & Sync Triggers (`0002_fts5_search.py`, `Post_Search`, guarded `post_ai`/`post_ad`/`post_au`)
 - [x] **Step 2.3:** Cloudflare Access Zero-Trust Origin Middleware (`backend/core/middleware.py`, RS256 JWKS verification)
 - [x] **Step 3.1:** Public Read Endpoints & OpenAPI Schema (`backend/content/schemas.py`, `backend/content/api.py`, cursor feed, taxonomy, `/api/on-this-day/`, `/api/search/`)
-- [ ] **Step 3.2:** Pre-Signed R2 Upload API & Client-Side EXIF Scrubber
+- [x] **Step 3.2:** Pre-Signed R2 Upload API & Client-Side EXIF Scrubber (`POST /api/media/presign/`, `POST /api/media/`, `r2_uploader.js`, `backend/content/admin.py`)
 - [ ] **Phase 4:** SvelteKit Frontend, Type Sync & Runtime Markdown AST
 - [ ] **Phase 5:** Cozy-Tech UI System, Edge Caching & Syndication

@@ -1,11 +1,19 @@
-"""Pydantic schemas for Django Ninja public content endpoints and OpenAPI 3.1 generation."""
+"""Pydantic schemas for Django Ninja content endpoints and OpenAPI 3.1 generation."""
 
 from __future__ import annotations
 
 from datetime import date, datetime
-from typing import Any
+from typing import Any, Literal
 
 from ninja import Schema
+from pydantic import ConfigDict, Field
+
+AllowedMediaMimeType = Literal[
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/avif",
+]
 
 
 class CategoryOut(Schema):
@@ -37,6 +45,50 @@ class PostMediaOut(Schema):
     alt_text: str | None = None
     camera_metadata_json: dict[str, Any] | None = None
     created_at: datetime
+
+
+class CameraMetadataIn(Schema):
+    """Strict allowlist of non-sensitive camera exposure fields extracted before EXIF scrubbing."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    make: str | None = Field(default=None, max_length=80)
+    model: str | None = Field(default=None, max_length=120)
+    lens_model: str | None = Field(default=None, max_length=120)
+    focal_length_mm: float | None = Field(default=None, gt=0, le=5000)
+    aperture_f: float | None = Field(default=None, gt=0, le=128)
+    shutter_speed: str | None = Field(default=None, max_length=32)
+    iso: int | None = Field(default=None, gt=0, le=4096000)
+
+
+class PresignMediaIn(Schema):
+    """Request payload for generating a scoped 60-second Cloudflare R2 PUT URL."""
+
+    filename: str = Field(..., min_length=1, max_length=200)
+    content_type: AllowedMediaMimeType
+    content_length: int = Field(..., gt=0)
+
+
+class PresignMediaOut(Schema):
+    """Scoped 60-second pre-signed Cloudflare R2 PUT URL and derived asset paths."""
+
+    upload_url: str
+    r2_object_key: str
+    public_url: str
+    expires_in: int
+    required_headers: dict[str, str]
+
+
+class PostMediaCreateIn(Schema):
+    """Metadata payload recorded in Post_Media after direct browser upload to Cloudflare R2."""
+
+    post_id: int | None = Field(default=None, gt=0)
+    r2_object_key: str = Field(..., min_length=8, max_length=300)
+    width: int = Field(..., gt=0, le=20000)
+    height: int = Field(..., gt=0, le=20000)
+    blurhash: str = Field(..., min_length=6, max_length=100)
+    alt_text: str | None = Field(default=None, max_length=300)
+    camera_metadata_json: CameraMetadataIn | None = None
 
 
 class PostSummaryOut(Schema):
