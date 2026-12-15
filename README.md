@@ -5,7 +5,7 @@ A single-tenant, read-heavy personal portfolio and digital garden built with a *
 ## Architecture Overview
 
 - **Backend:** Django + **Django Ninja** (Pydantic schemas, OpenAPI 3.1), managed strictly with `uv` (`pyproject.toml` and `uv.lock`).
-- **Database & Backups:** SQLite stored exclusively in `backend/data/db.sqlite3` (`/app/data/db.sqlite3` in production) with `WAL` mode, foreign keys enforced, `FTS5` full-text search, **Litestream** continuous WAL replication to Cloudflare R2, and daily `VACUUM INTO` cold snapshots.
+- **Database & Backups:** SQLite stored exclusively in `backend/data/db.sqlite3` (`/app/data/db.sqlite3` in production) with `WAL` mode, `IMMEDIATE` transactions, foreign keys enforced, `FTS5` full-text search, **Litestream** continuous WAL replication to Cloudflare R2, and daily `VACUUM INTO` cold snapshots.
 - **Frontend:** SvelteKit targeting Cloudflare Pages/Workers (`@sveltejs/adapter-cloudflare`) with `s-maxage` stale-while-revalidate edge caching, `openapi-typescript` type synchronization, and runtime Markdown parsing via `unified` + `remark-directive` + `isomorphic-dompurify`.
 - **Security & Media:** `PublishedPostManager` (`Post.published.all()`) draft isolation on public routes, Cloudflare Zero Trust (`Cf-Access-Jwt-Assertion`) origin verification middleware on `/admin/*` and mutating `/api/*` routes, and client-side EXIF scrubbing before direct-to-R2 60-second pre-signed `PUT` uploads.
 
@@ -15,6 +15,21 @@ A single-tenant, read-heavy personal portfolio and digital garden built with a *
 - No comments, likes, upvotes, or social sharing widgets.
 - No automated third-party API scrapers.
 - No distributed microservices, Django REST Framework (DRF), Celery, or `requirements.txt`.
+
+## Recent Changes (Through Phase 3)
+
+- **Core Schema, Draft Isolation & FTS5 Search (Phase 2):**
+  - Implemented `Category`, `Tag`, `Post`, `PostTag`, and `PostMedia` with stored generated column `published_month_day` (`strftime('%m-%d', published_local_date)`), composite feed/category/on-this-day indexes, and database-level `CheckConstraint`s (`0001`–`0003`).
+  - Added `PublishedPostManager` (`Post.published`) enforcing `is_draft=False` and `published_at <= now()`, plus sanitized BM25 full-text search over SQLite FTS5 `Post_Search` (`porter unicode61`) with guarded sync triggers.
+  - Added `CloudflareAccessMiddleware` (`backend/core/middleware.py`) verifying RS256 `Cf-Access-Jwt-Assertion` tokens against Cloudflare's JWKS on `/admin/*` and mutating `/api/*` routes (fails closed with `403`/`503`; local bypass only when `DJANGO_DEBUG=true` and `CF_ACCESS_BYPASS_LOCAL=true`).
+- **Public Read API & OpenAPI 3.1 Export (Step 3.1):**
+  - Added Django Ninja read endpoints backed strictly by `Post.published`: `GET /api/posts/` (opaque keyset cursor pagination + `category`/`tag` filters, zero-N+1), `GET /api/posts/{slug}/`, `GET /api/taxonomy/`, `GET /api/on-this-day/` (leap-day-aware `MM-DD` validation), and `GET /api/search/`.
+  - Exposed `/api/docs` and `/api/openapi.json` strictly when `DJANGO_DEBUG=true` (`404` in production).
+- **Direct-to-R2 Upload API, EXIF Scrubber & Django Admin Bridge (Step 3.2):**
+  - Added authenticated `POST /api/media/presign/` issuing 60-second S3v4 pre-signed Cloudflare R2 `PUT` URLs cryptographically bound to allowlisted image MIME types (`image/jpeg`, `image/png`, `image/webp`, `image/avif`) and exact `Content-Length` (capped by `R2_MAX_UPLOAD_BYTES`, default 20 MiB).
+  - Added authenticated `POST /api/media/` persisting `PostMedia` dimensions, `BlurHash`, and strictly allowlisted exposure metadata (`CameraMetadataIn` with `extra="forbid"` rejecting GPS/serial/timestamp keys).
+  - Built zero-dependency browser uploader (`backend/content/static/content/js/r2_uploader.js`) that extracts non-sensitive JPEG exposure tags, scrubs all binary EXIF/GPS/serial metadata via HTML5 Canvas, computes `4x3` Wolt BlurHash, uploads directly to R2, and inserts Markdown image syntax at the editor cursor.
+  - Registered `Category`, `Tag`, `Post`, and `PostMedia` in `backend/content/admin.py` with `MarkdownR2EditorWidget` and automatic linking of unattached `PostMedia` records on post save.
 
 ## Directory Layout
 
@@ -67,9 +82,11 @@ Digital-Garden/
 - **Docker** (Docker Engine / Docker Desktop) with **Docker Compose v2** (`docker compose version`)
 - **VS Code** with the **Dev Containers** extension (`ms-vscode-remote.remote-containers`) *(optional, for IDE-integrated container development)*
 
-## 1. Download & Local Configuration
+## 1. Pull from the Repository & Local Configuration
 
-Clone the repository and switch to the active integration branch (`development`):
+### Fresh Clone
+
+Clone the repository and check out the active integration branch (`development`):
 
 ```bash
 git clone https://github.com/Matt-T-Pham/Digital-Garden.git
@@ -77,7 +94,28 @@ cd Digital-Garden
 git checkout development
 ```
 
-Create a root `.env` file (ignored by Git) if you want to override local defaults or test Cloudflare R2 / Access integration:
+### Pull Latest Updates on an Existing Clone
+
+To pull the latest merged changes from `development` (or test an unmerged feature branch):
+
+```bash
+git fetch origin
+git checkout development
+git pull --ff-only origin development
+```
+
+To inspect or test a specific feature branch before it is merged into `development`:
+
+```bash
+git fetch origin
+git checkout -B feature/r2_presign_exif_uploader origin/feature/r2_presign_exif_uploader
+```
+
+If `backend/uv.lock` or `frontend/package-lock.json` changed after pulling, recreate the Docker dependency volumes when starting the stack (see `down -v` below).
+
+### Local `.env` Configuration (Optional)
+
+Create a root `.env` file (ignored by Git) if you want to override local defaults or test live Cloudflare R2 uploads / Cloudflare Access JWT verification:
 
 ```bash
 cat <<'EOF' > .env
@@ -87,49 +125,58 @@ DJANGO_SECRET_KEY=dev-insecure-local-key-change-in-prod
 DJANGO_ALLOWED_HOSTS=localhost,127.0.0.1,backend
 SQLITE_DB_PATH=/workspace/backend/data/db.sqlite3
 
-# Local Zero-Trust bypass (set to false and configure certs/audience to test JWT middleware)
+# Local Zero-Trust bypass (set to false and configure team domain + AUD to test JWT verification)
 CF_ACCESS_BYPASS_LOCAL=true
 CF_ACCESS_TEAM_DOMAIN=
 CF_ACCESS_AUD=
 
-# Cloudflare R2 (required for Step 1.3 snapshots & Step 3.2 direct uploads)
+# Cloudflare R2 (required for live snapshot_db R2 uploads & live POST /api/media/presign/)
 R2_ACCOUNT_ID=
 R2_BUCKET_NAME=
 R2_ACCESS_KEY_ID=
 R2_SECRET_ACCESS_KEY=
 R2_PUBLIC_BASE_URL=
+R2_MAX_UPLOAD_BYTES=20971520
 EOF
 ```
 
-`.devcontainer/docker-compose.dev.yml` marks `.env` as optional (`required: false`) and provides safe local defaults so you can boot immediately without Cloudflare credentials.
+`.devcontainer/docker-compose.dev.yml` marks `.env` as optional (`required: false`) and provides safe local defaults (`DJANGO_DEBUG=true`, `CF_ACCESS_BYPASS_LOCAL=true`) so you can boot, run Django Admin, browse the API, and execute all unit tests without Cloudflare credentials.
 
 ## 2. Run Locally with Docker
 
 ### Option A: Docker Compose CLI (Recommended for Terminal Workflow)
 
-Start both the `backend` (Python 3.12 + `uv`) and `frontend` (Node 22 + Vite) services:
+Start both the `backend` (Python 3.12 + `uv` + Django Ninja on port `8000`) and `frontend` (Node 22 + Vite on port `5173`) services. The backend container automatically runs `uv sync --frozen`, applies SQLite migrations to `backend/data/db.sqlite3`, and starts Django on `0.0.0.0:8000`:
 
 ```bash
 docker compose -f .devcontainer/docker-compose.dev.yml up -d
 ```
 
-Stream container logs to verify startup:
-
-```bash
-docker compose -f .devcontainer/docker-compose.dev.yml logs -f
-```
-
-Check service health and status:
+Verify container health and inspect startup logs:
 
 ```bash
 docker compose -f .devcontainer/docker-compose.dev.yml ps
+docker compose -f .devcontainer/docker-compose.dev.yml logs -f backend
 ```
 
-Once the Django core (Step 1.2) and SvelteKit app (Step 4.1) are scaffolded, the local services will be available at:
+Create a local Django Admin superuser (first-time setup for your local `backend/data/db.sqlite3`):
 
-- **Django Ninja API & OpenAPI Docs:** `http://localhost:8000/api/docs`
-- **Django Admin:** `http://localhost:8000/admin/`
-- **SvelteKit Dev Server:** `http://localhost:5173`
+```bash
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
+  uv run --no-sync python manage.py createsuperuser
+```
+
+### Local Services & Available Endpoints
+
+| Service / Endpoint | Local URL | Notes |
+|---|---|---|
+| **Interactive API Docs (Swagger)** | `http://localhost:8000/api/docs` | Available when `DJANGO_DEBUG=true` (`404` in production) |
+| **OpenAPI 3.1 Schema** | `http://localhost:8000/api/openapi.json` | Feeds `openapi-typescript` in Phase 4 |
+| **Health Check** | `http://localhost:8000/api/health` | Public liveness probe |
+| **Public Read API** | `http://localhost:8000/api/posts/` | Also `/api/posts/{slug}/`, `/api/taxonomy/`, `/api/on-this-day/`, `/api/search/?q=...` |
+| **Authenticated Media API** | `http://localhost:8000/api/media/presign/` | `POST` only; requires Cloudflare Access (or local bypass) + staff session + CSRF (`POST /api/media/` records `Post_Media`) |
+| **Django Admin & R2 Uploader** | `http://localhost:8000/admin/` | Includes `r2_uploader.js` EXIF-scrubbing dropzone on Post add/change forms |
+| **SvelteKit Dev Server** | `http://localhost:5173` | Node container synced; SvelteKit routes arrive in Phase 4 |
 
 Stop the stack (preserving named dependency volumes and `backend/data/db.sqlite3`):
 
@@ -137,7 +184,7 @@ Stop the stack (preserving named dependency volumes and `backend/data/db.sqlite3
 docker compose -f .devcontainer/docker-compose.dev.yml down
 ```
 
-Rebuild clean dependency volumes (`.venv` and `node_modules`) if lockfiles change significantly:
+Rebuild clean dependency volumes (`.venv` and `node_modules`) after pulling lockfile updates:
 
 ```bash
 docker compose -f .devcontainer/docker-compose.dev.yml down -v
@@ -154,87 +201,129 @@ docker compose -f .devcontainer/docker-compose.dev.yml up -d
 
 All commands below execute inside the deterministic Docker containers without installing Python or Node globally on your host machine.
 
-### Smoke-Test the Containerized Toolchain (Step 1.1 Verification)
-
-Verify that `uv` synced the backend dependencies and all core Python packages import cleanly:
-
-```bash
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
-  uv run --no-sync python -c "from django.conf import settings; settings.configured or settings.configure(); import django, ninja, pydantic, jwt, cryptography, boto3, PIL; print('Backend stack OK:', django.get_version(), '| Ninja:', ninja.__version__)"
-```
-
-Verify that SQLite inside the backend container supports `WAL` mode and `FTS5`:
-
-```bash
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
-  uv run --no-sync python -c "import sqlite3; con = sqlite3.connect(':memory:'); con.execute('CREATE VIRTUAL TABLE t USING fts5(body)'); print('SQLite + FTS5 OK:', sqlite3.sqlite_version)"
-```
-
-Verify Node.js and the frontend toolchain (`openapi-typescript`, `vitest`, `svelte-check`):
-
-```bash
-docker compose -f .devcontainer/docker-compose.dev.yml exec frontend \
-  sh -c "node -v && npx openapi-typescript --version && npx vitest --version"
-```
-
-### Backend Unit Tests (In-Memory SQLite), Linting & Management Commands
+### Backend Unit Tests (In-Memory SQLite)
 
 Backend unit tests run automatically against a temporary **In-Memory SQLite** database (`DATABASES["default"]["TEST"]["NAME"] = ":memory:"` in `backend/core/settings.py`, plus the shared `in_memory_sqlite` fixture in `backend/conftest.py`). Running tests never mutates `backend/data/db.sqlite3`.
 
 Note: SQLite `:memory:` databases report `PRAGMA journal_mode` as `memory` by design; file-backed `WAL` mode, `IMMEDIATE` lock contention, and `VACUUM INTO` archival are tested separately using isolated `pytest` `tmp_path` directories that are automatically deleted after each test.
 
-Run the full Pytest unit test suite inside a running Docker Compose stack:
+Run the full Pytest suite with strict warning enforcement inside a running Docker Compose stack (37 tests across `core/tests.py` and `content/tests.py`):
 
 ```bash
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync pytest -v
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
+  uv run --no-sync pytest -v -W error
 ```
 
 Run a one-shot test execution without leaving containers running:
 
 ```bash
 docker compose -f .devcontainer/docker-compose.dev.yml run --rm --no-deps backend \
-  sh -c "uv sync --frozen && SQLITE_DB_PATH=:memory: uv run --no-sync pytest -v"
+  sh -c "uv sync --frozen && SQLITE_DB_PATH=:memory: uv run --no-sync pytest -v -W error"
 ```
 
-Run a specific test module or test case:
+Run targeted test modules or Phase 3 feature suites:
 
 ```bash
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync pytest -v core/tests.py
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync pytest -v content/tests.py -k snapshot_db
+# Core settings, SQLite WAL/IMMEDIATE PRAGMAs, WhiteNoise & Cloudflare Access JWT middleware
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
+  uv run --no-sync pytest -v -W error core/tests.py
+
+# Step 3.1: Public read endpoints, keyset cursor pagination, FTS5 search & OpenAPI 3.1 contract
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
+  uv run --no-sync pytest -v -W error content/tests.py -k "api_posts or api_post_detail or openapi"
+
+# Step 3.2: 60s S3v4 R2 presign, CSRF/Access/staff auth, EXIF allowlist & Django Admin dropzone
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
+  uv run --no-sync pytest -v -W error content/tests.py -k "media or admin_post_editor"
+
+# Step 1.3: SQLite VACUUM INTO cold snapshot command
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
+  uv run --no-sync pytest -v -W error content/tests.py -k snapshot_db
 ```
 
-Run Ruff linting, Ruff formatting verification, and Django system / production deployment checks:
+### Client-Side `r2_uploader.js` Verification (Node.js in Docker)
+
+Verify the pure JavaScript BlurHash encoder, Markdown image formatting, and cursor insertion in `backend/content/static/content/js/r2_uploader.js` using the `frontend` Node 22 container:
+
+```bash
+docker compose -f .devcontainer/docker-compose.dev.yml run --rm --no-deps frontend \
+  node -e '
+    const assert = require("assert");
+    const u = require("/workspace/backend/content/static/content/js/r2_uploader.js");
+    const px = new Uint8ClampedArray(32 * 32 * 4).fill(180);
+    assert.strictEqual(u.encodeBlurHash(px, 32, 32, 4, 3).length, 28);
+    assert.strictEqual(
+      u.formatMarkdownImage(u.sanitizeAltText("reef_dive-[raw].jpg"), "https://media.example.com/a.webp"),
+      "![reef dive raw](https://media.example.com/a.webp)"
+    );
+    const ta = { value: "Hello.", selectionStart: 6, selectionEnd: 6 };
+    u.insertMarkdownAtCursor(ta, "![img](https://media.example.com/a.webp)");
+    assert.strictEqual(ta.value, "Hello.\n\n![img](https://media.example.com/a.webp)\n");
+    console.log("r2_uploader.js checks OK");
+  '
+```
+
+### Linting, Formatting, Django Deploy Checks & Static Manifest Verification
+
+Run Ruff linting, Ruff formatting verification, migration drift detection, production deployment security checks, and WhiteNoise `collectstatic` verification:
 
 ```bash
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync ruff check .
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync ruff format --check .
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py check
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py makemigrations --check --dry-run
+
+# Production security check (--deploy, zero warnings allowed)
 docker compose -f .devcontainer/docker-compose.dev.yml run --rm --no-deps \
   -e DJANGO_DEBUG=false \
   -e DJANGO_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
   -e DJANGO_ALLOWED_HOSTS=garden.example.com \
+  -e SQLITE_DB_PATH=:memory: \
   backend uv run --no-sync python manage.py check --deploy --fail-level WARNING
+
+# WhiteNoise CompressedManifestStaticFilesStorage verification (hashes r2_uploader.js)
+docker compose -f .devcontainer/docker-compose.dev.yml run --rm --no-deps \
+  -e DJANGO_DEBUG=false \
+  -e DJANGO_SECRET_KEY="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')" \
+  -e DJANGO_ALLOWED_HOSTS=garden.example.com \
+  -e DJANGO_STATIC_ROOT=/tmp/dg-collectstatic-test \
+  -e SQLITE_DB_PATH=:memory: \
+  backend sh -c "uv run --no-sync python manage.py collectstatic --noinput --clear && ls -la /tmp/dg-collectstatic-test/content/js/"
 ```
 
-Run Django migrations, local cold snapshots, or management commands:
+### Live Local API Smoke Tests
+
+With the Docker Compose stack running (`up -d`), smoke-test the live Django Ninja endpoints from your host terminal:
 
 ```bash
+curl -fsS http://localhost:8000/api/health
+curl -fsS http://localhost:8000/api/taxonomy/
+curl -fsS http://localhost:8000/api/posts/
+curl -fsS http://localhost:8000/api/on-this-day/
+curl -fsS "http://localhost:8000/api/search/?q=garden"
+curl -fsS http://localhost:8000/api/openapi.json | head -c 300
+```
+
+### Containerized Toolchain & Management Commands
+
+Verify SQLite `WAL`/`FTS5` support and run local database maintenance commands:
+
+```bash
+# Verify SQLite FTS5 inside the backend container
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
+  uv run --no-sync python -c "import sqlite3; con = sqlite3.connect(':memory:'); con.execute('CREATE VIRTUAL TABLE t USING fts5(body)'); print('SQLite + FTS5 OK:', sqlite3.sqlite_version)"
+
+# Apply migrations & create a local cold snapshot via VACUUM INTO
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py migrate
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py createsuperuser
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py snapshot_db --local-only
 ```
 
-### Frontend Type-Checking, Unit Tests & OpenAPI Type Sync
+### Frontend Type-Checking, Unit Tests & OpenAPI Type Sync (Phase 4)
 
-Regenerate `frontend/src/lib/api/schema.d.ts` directly from Django Ninja's OpenAPI 3.1 schema (uses `http://backend:8000/api/openapi.json` inside Docker):
+Once SvelteKit is scaffolded in Step 4.1, regenerate `frontend/src/lib/api/schema.d.ts` directly from Django Ninja's OpenAPI 3.1 schema (`http://backend:8000/api/openapi.json` inside Docker) and run frontend checks:
 
 ```bash
 docker compose -f .devcontainer/docker-compose.dev.yml exec frontend npm run gen:types
-```
-
-Run SvelteKit static type checking and Vitest unit tests:
-
-```bash
 docker compose -f .devcontainer/docker-compose.dev.yml exec frontend npm run check
 docker compose -f .devcontainer/docker-compose.dev.yml exec frontend npm test
 ```
