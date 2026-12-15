@@ -35,9 +35,11 @@ Digital-Garden/
 │   │   ├── management/commands/
 │   │   │   └── snapshot_db.py     # Daily SQLite VACUUM INTO cold-archive command
 │   │   ├── migrations/            # Schema, CheckConstraints, and FTS5 sync triggers
+│   │   ├── api.py                 # Feed, On-This-Day & FTS5 search Ninja endpoints
 │   │   ├── managers.py            # PublishedPostManager & sanitized FTS5 search
 │   │   ├── models.py              # Category, Tag, Post, PostTag, PostMedia
-│   │   └── tests.py               # Model, constraint, FTS5, snapshot & entrypoint tests
+│   │   ├── schemas.py             # Pydantic schemas for OpenAPI 3.1 export
+│   │   └── tests.py               # Model, constraint, FTS5, API & snapshot tests
 │   ├── data/                      # Isolated SQLite directory (db.sqlite3 gitignored)
 │   ├── .dockerignore              # Excludes venv, caches & local SQLite artifacts
 │   ├── Dockerfile                 # Non-root (UID 10001) uv + Litestream v0.5.17 image
@@ -271,6 +273,7 @@ Promotion path: `feature/*` or `fix/*` -> `development` -> `uat` -> `main`.
 - [x] **Step 2.1:** Core Taxonomy & Post Models (`Category`, `Tag`, `Post`, `PostTag`, `PostMedia`, `PublishedPostManager`, `published_month_day`)
 - [x] **Step 2.2:** SQLite FTS5 Virtual Table & Sync Triggers (`0002_fts5_search.py`, `Post_Search`, guarded `post_ai`/`post_ad`/`post_au`)
 - [x] **Step 2.3:** Cloudflare Access Zero-Trust Origin Middleware (`backend/core/middleware.py`, RS256 JWKS verification)
-- [ ] **Phase 3:** Django Ninja API & Direct-to-R2 Authoring Pipeline
+- [x] **Step 3.1:** Public Read Endpoints & OpenAPI Schema (`backend/content/schemas.py`, `backend/content/api.py`, cursor feed, taxonomy, `/api/on-this-day/`, `/api/search/`)
+- [ ] **Step 3.2:** Pre-Signed R2 Upload API & Client-Side EXIF Scrubber
 - [ ] **Phase 4:** SvelteKit Frontend, Type Sync & Runtime Markdown AST
 - [ ] **Phase 5:** Cozy-Tech UI System, Edge Caching & Syndication

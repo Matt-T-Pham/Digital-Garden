@@ -8,6 +8,8 @@ from django.conf import settings
 from django.http import Http404, HttpRequest, HttpResponseBase
 from ninja import NinjaAPI, Schema
 
+from content.api import router as content_router
+
 
 def require_debug_for_docs(
     view_func: Callable[..., HttpResponseBase],
@@ -37,9 +39,10 @@ api = NinjaAPI(
     openapi_url="/openapi.json",
     docs_decorator=require_debug_for_docs,
 )
+api.add_router("", content_router)
 
 
-@api.get("/health", response=HealthResponse, tags=["system"])
+@api.get("/health", response=HealthResponse, tags=["system"], operation_id="health_check")
 def health_check(request: HttpRequest) -> HealthResponse:
     """Return service liveness status for container and edge health probes."""
     return HealthResponse(status="ok")
