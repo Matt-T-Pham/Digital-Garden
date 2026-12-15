@@ -83,17 +83,33 @@ TEMPLATES = [
 
 WSGI_APPLICATION = "core.wsgi.application"
 
-SQLITE_DB_PATH = Path(os.environ.get("SQLITE_DB_PATH", str(DATA_DIR / "db.sqlite3")))
-if SQLITE_DB_PATH.resolve().parent == BASE_DIR.resolve():
-    raise ImproperlyConfigured(
-        "SQLITE_DB_PATH must not reside directly in backend/; use backend/data/db.sqlite3."
-    )
-SQLITE_DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+def _is_in_memory_sqlite(raw_path: str) -> bool:
+    return raw_path == ":memory:" or "mode=memory" in raw_path
+
+
+def _resolve_sqlite_db_name(raw_path: str) -> str | Path:
+    if _is_in_memory_sqlite(raw_path):
+        return raw_path
+    resolved = Path(raw_path)
+    if resolved.resolve().parent == BASE_DIR.resolve():
+        raise ImproperlyConfigured(
+            "SQLITE_DB_PATH must not reside directly in backend/; use backend/data/db.sqlite3."
+        )
+    resolved.parent.mkdir(parents=True, exist_ok=True)
+    return resolved
+
+
+SQLITE_DB_PATH = _resolve_sqlite_db_name(
+    os.environ.get("SQLITE_DB_PATH", str(DATA_DIR / "db.sqlite3"))
+)
 
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.sqlite3",
         "NAME": SQLITE_DB_PATH,
+        "TEST": {
+            "NAME": ":memory:",
+        },
         "OPTIONS": {
             "timeout": 5,
         },

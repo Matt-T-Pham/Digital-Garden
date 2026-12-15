@@ -1,13 +1,15 @@
-"""Tests for the snapshot_db cold archival management command."""
+"""Unit tests for the snapshot_db cold archival command and Litestream pipeline assets."""
 
 from __future__ import annotations
 
 import gzip
+import os
 import sqlite3
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
+from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
 from django.test import override_settings
@@ -22,6 +24,26 @@ def _create_sample_wal_db(db_path: Path) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+def test_vacuum_into_from_in_memory_sqlite_fixture(
+    in_memory_sqlite: sqlite3.Connection,
+    tmp_path: Path,
+) -> None:
+    """SQLite VACUUM INTO exports a consistent snapshot directly from an in-memory database."""
+    in_memory_sqlite.execute("CREATE TABLE logs (id INTEGER PRIMARY KEY, title TEXT NOT NULL);")
+    in_memory_sqlite.execute("INSERT INTO logs (title) VALUES ('Morning BJJ roll');")
+    in_memory_sqlite.commit()
+
+    snapshot_file = tmp_path / "mem_snapshot.sqlite3"
+    in_memory_sqlite.execute("VACUUM INTO ?", (str(snapshot_file),))
+
+    restored = sqlite3.connect(str(snapshot_file))
+    try:
+        assert restored.execute("PRAGMA integrity_check;").fetchone()[0] == "ok"
+        assert restored.execute("SELECT title FROM logs;").fetchall() == [("Morning BJJ roll",)]
+    finally:
+        restored.close()
 
 
 def test_snapshot_db_local_only_creates_valid_gzipped_sqlite_archive(tmp_path: Path) -> None:
@@ -110,3 +132,31 @@ def test_snapshot_db_fails_without_r2_credentials_when_not_local_only(tmp_path: 
 
     with pytest.raises(CommandError, match="Missing required Cloudflare R2 configuration"):
         call_command("snapshot_db", db_path=str(source_db))
+
+
+def test_snapshot_db_fails_for_missing_database_file(tmp_path: Path) -> None:
+    """snapshot_db raises CommandError when the target SQLite file does not exist."""
+    missing_db = tmp_path / "missing.sqlite3"
+    with pytest.raises(CommandError, match="Source SQLite database not found"):
+        call_command("snapshot_db", db_path=str(missing_db), local_only=True)
+
+
+def test_snapshot_db_rejects_in_memory_database() -> None:
+    """snapshot_db explicitly rejects :memory: paths with a clear CommandError."""
+    with pytest.raises(CommandError, match="in-memory SQLite database"):
+        call_command("snapshot_db", db_path=":memory:", local_only=True)
+
+
+def test_litestream_config_and_entrypoint_invariants() -> None:
+    """Litestream config and entrypoint enforce /app/data replication and restore semantics."""
+    litestream_yml = (settings.BASE_DIR / "litestream.yml").read_text(encoding="utf-8")
+    assert "/app/data/db.sqlite3" in litestream_yml
+    assert "region: auto" in litestream_yml
+    assert "force-path-style: true" in litestream_yml
+
+    entrypoint = settings.BASE_DIR / "entrypoint.sh"
+    assert entrypoint.exists()
+    assert os.access(entrypoint, os.X_OK)
+    entrypoint_text = entrypoint.read_text(encoding="utf-8")
+    assert "litestream restore -if-replica-exists" in entrypoint_text
+    assert "litestream replicate" in entrypoint_text

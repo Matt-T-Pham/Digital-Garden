@@ -114,7 +114,10 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args: Any, **options: Any) -> str:
-        source_db = Path(options["db_path"]).resolve()
+        raw_db_path = str(options["db_path"])
+        if raw_db_path == ":memory:" or "mode=memory" in raw_db_path:
+            raise CommandError("Cannot run snapshot_db against an in-memory SQLite database.")
+        source_db = Path(raw_db_path).resolve()
         timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         archive_name = f"db-{timestamp}.sqlite3.gz"
         prefix = options["prefix"].strip("/")

@@ -152,25 +152,45 @@ docker compose -f .devcontainer/docker-compose.dev.yml exec frontend \
   sh -c "node -v && npx openapi-typescript --version && npx vitest --version"
 ```
 
-### Backend Tests, Linting & Management Commands
+### Backend Unit Tests (In-Memory SQLite), Linting & Management Commands
 
-Run the Pytest suite (once Django core & apps are added in Steps 1.2+):
+Backend unit tests run automatically against a temporary **In-Memory SQLite** database (`DATABASES["default"]["TEST"]["NAME"] = ":memory:"` in `backend/core/settings.py`, plus the shared `in_memory_sqlite` fixture in `backend/conftest.py`). Running tests never mutates `backend/data/db.sqlite3`.
+
+Note: SQLite `:memory:` databases report `PRAGMA journal_mode` as `memory` by design; file-backed `WAL` mode and `VACUUM INTO` archival are tested separately using isolated `pytest` `tmp_path` directories that are automatically deleted after each test.
+
+Run the full Pytest unit test suite inside a running Docker Compose stack:
 
 ```bash
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run pytest
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync pytest -v
 ```
 
-Run Ruff static analysis and formatting checks:
+Run a one-shot test execution without leaving containers running:
 
 ```bash
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run ruff check .
+docker compose -f .devcontainer/docker-compose.dev.yml run --rm --no-deps backend \
+  sh -c "uv sync --frozen && SQLITE_DB_PATH=:memory: uv run --no-sync pytest -v"
 ```
 
-Run Django migrations or management commands:
+Run a specific test module or test case:
 
 ```bash
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run python manage.py migrate
-docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run python manage.py createsuperuser
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync pytest -v core/tests.py
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync pytest -v content/tests.py -k snapshot_db
+```
+
+Run Ruff static analysis and Django system checks:
+
+```bash
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync ruff check .
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py check
+```
+
+Run Django migrations, local cold snapshots, or management commands:
+
+```bash
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py migrate
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py createsuperuser
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend uv run --no-sync python manage.py snapshot_db --local-only
 ```
 
 ### Frontend Type-Checking, Unit Tests & OpenAPI Type Sync
