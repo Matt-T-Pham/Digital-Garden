@@ -220,7 +220,7 @@ Promotion path: `feature/*` or `fix/*` -> `development` -> `uat` -> `main`.
 
 - [x] **Step 1.1:** Repository & Dev Container Setup (`.gitignore`, `.devcontainer/`, `backend/pyproject.toml`, `backend/uv.lock`, `frontend/package.json`, `README.md`)
 - [x] **Step 1.4:** Git Branching Setup (`main`, `uat`, `development`)
-- [ ] **Step 1.2:** Django Core & SQLite WAL Configuration
+- [x] **Step 1.2:** Django Core & SQLite WAL Configuration (`backend/manage.py`, `backend/core/settings.py`, `api.py`, `urls.py`, `wsgi.py`, `tests.py`)
 - [ ] **Step 1.3:** Litestream Replication & Cold Snapshot Pipeline
 - [ ] **Phase 2:** Database Models, FTS5 Search & Cloudflare Access Middleware
 - [ ] **Phase 3:** Django Ninja API & Direct-to-R2 Authoring Pipeline
