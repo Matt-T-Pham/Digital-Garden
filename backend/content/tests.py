@@ -5,6 +5,7 @@ from __future__ import annotations
 import gzip
 import os
 import sqlite3
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -12,7 +13,12 @@ import pytest
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import IntegrityError, connection, transaction
+from django.db.models.deletion import RestrictedError
 from django.test import override_settings
+from django.utils import timezone
+
+from content.models import Category, Post, PostMedia, PostTag, Tag
 
 
 def _create_sample_wal_db(db_path: Path) -> None:
@@ -160,3 +166,156 @@ def test_litestream_config_and_entrypoint_invariants() -> None:
     entrypoint_text = entrypoint.read_text(encoding="utf-8")
     assert "litestream restore -if-replica-exists" in entrypoint_text
     assert "litestream replicate" in entrypoint_text
+
+
+@pytest.mark.django_db
+def test_published_post_manager_isolates_drafts_null_and_future_posts() -> None:
+    """Post.published.all() returns only non-draft posts with published_at <= now()."""
+    category = Category.objects.create(slug="engineering", name="Engineering", icon_key="cpu")
+    now = timezone.now()
+
+    published_post = Post.objects.create(
+        title="Published Note",
+        slug="published-note",
+        content_markdown="Live content.",
+        category=category,
+        published_at=now - timedelta(hours=1),
+        published_local_date=date(2025, 6, 15),
+        is_draft=False,
+    )
+    Post.objects.create(
+        title="Draft Note",
+        slug="draft-note",
+        content_markdown="Hidden draft.",
+        category=category,
+        published_at=now - timedelta(hours=1),
+        published_local_date=date(2025, 6, 15),
+        is_draft=True,
+    )
+    Post.objects.create(
+        title="Unscheduled Note",
+        slug="unscheduled-note",
+        content_markdown="Missing published_at.",
+        category=category,
+        published_at=None,
+        published_local_date=None,
+        is_draft=False,
+    )
+    Post.objects.create(
+        title="Scheduled Future Note",
+        slug="future-note",
+        content_markdown="Scheduled for tomorrow.",
+        category=category,
+        published_at=now + timedelta(days=1),
+        published_local_date=date(2026, 12, 31),
+        is_draft=False,
+    )
+
+    assert Post.objects.count() == 4
+    assert list(Post.published.all()) == [published_post]
+
+
+@pytest.mark.django_db
+def test_published_month_day_generated_column_and_index_usage() -> None:
+    """published_month_day populates automatically and On This Day queries use its index."""
+    category = Category.objects.create(slug="scuba", name="Scuba", icon_key="waves")
+    now = timezone.now()
+
+    post = Post.objects.create(
+        title="Monterey Kelp Dive",
+        slug="monterey-kelp-dive",
+        content_markdown="Visibility 30ft at Point Lobos.",
+        category=category,
+        published_at=now - timedelta(days=1),
+        published_local_date=date(2024, 7, 4),
+        is_draft=False,
+    )
+    draft_without_date = Post.objects.create(
+        title="Undated Draft",
+        slug="undated-draft",
+        content_markdown="Work in progress.",
+        category=category,
+        published_local_date=None,
+        is_draft=True,
+    )
+
+    post.refresh_from_db()
+    draft_without_date.refresh_from_db()
+    assert post.published_month_day == "07-04"
+    assert draft_without_date.published_month_day is None
+    assert list(Post.published.on_this_day("07-04")) == [post]
+
+    for expected_index, qs in (
+        ("idx_post_on_this_day", Post.published.on_this_day("07-04")),
+        ("idx_post_published_feed", Post.published.all()),
+        ("idx_post_category", Post.published.filter(category=category)),
+    ):
+        sql, params = qs.query.sql_with_params()
+        with connection.cursor() as cursor:
+            cursor.execute(f"EXPLAIN QUERY PLAN {sql}", params)
+            plan_lines = " ".join(str(row) for row in cursor.fetchall())
+        assert expected_index in plan_lines
+
+
+@pytest.mark.django_db
+def test_post_auto_generates_plain_text_excerpt_and_preserves_explicit_excerpt() -> None:
+    """Empty excerpts auto-generate stripped plain text; explicit excerpts stay intact."""
+    category = Category.objects.create(slug="journal", name="Journal", icon_key="book")
+
+    auto_post = Post.objects.create(
+        title="Auto Excerpt",
+        slug="auto-excerpt",
+        content_markdown="# Heading\n\nLogged a [great dive](https://example.com) with `nitrox`.",
+        category=category,
+    )
+    assert auto_post.excerpt == "Heading Logged a great dive with ."
+
+    manual_post = Post.objects.create(
+        title="Manual Excerpt",
+        slug="manual-excerpt",
+        excerpt="Custom curated summary.",
+        content_markdown="# Ignored for excerpt",
+        category=category,
+    )
+    assert manual_post.excerpt == "Custom curated summary."
+
+
+@pytest.mark.django_db
+def test_category_restrict_post_media_set_null_and_post_tag_cascade() -> None:
+    """Referential rules enforce RESTRICT on Category, SET NULL on PostMedia, CASCADE on PostTag."""
+    category = Category.objects.create(slug="outdoors", name="Outdoors", icon_key="tent")
+    tag = Tag.objects.create(slug="car-camping-rav4", name="Car Camping RAV4")
+    post = Post.objects.create(
+        title="Eastern Sierra Camp",
+        slug="eastern-sierra-camp",
+        content_markdown="Cold night under clear stars.",
+        category=category,
+    )
+    post.tags.add(tag)
+
+    media = PostMedia.objects.create(
+        post=post,
+        r2_object_key="media/2026/sierra-camp.jpg",
+        public_url="https://cdn.example.com/media/2026/sierra-camp.jpg",
+        width=4000,
+        height=3000,
+        blurhash="LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+        alt_text="RAV4 parked beside pine trees at dusk",
+        camera_metadata_json={"focal_length": "35mm", "aperture": "f/2.8", "iso": 400},
+    )
+
+    with pytest.raises(IntegrityError), transaction.atomic():
+        PostTag.objects.create(post=post, tag=tag)
+
+    with pytest.raises(RestrictedError):
+        category.delete()
+
+    post.delete()
+
+    assert PostTag.objects.count() == 0
+    media.refresh_from_db()
+    assert media.post is None
+    assert media.camera_metadata_json == {"focal_length": "35mm", "aperture": "f/2.8", "iso": 400}
+
+    category.delete()
+    assert Category.objects.count() == 0
