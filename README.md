@@ -243,7 +243,7 @@ Promotion path: `feature/*` or `fix/*` -> `development` -> `uat` -> `main`.
 - [x] **Step 1.2:** Django Core & SQLite WAL Configuration (`backend/manage.py`, `backend/core/settings.py`, `api.py`, `urls.py`, `wsgi.py`, `tests.py`)
 - [x] **Step 1.3:** Litestream Replication & Cold Snapshot Pipeline (`backend/litestream.yml`, `backend/entrypoint.sh`, `backend/Dockerfile`, `snapshot_db.py`)
 - [x] **Step 2.1:** Core Taxonomy & Post Models (`Category`, `Tag`, `Post`, `PostTag`, `PostMedia`, `PublishedPostManager`, `published_month_day`)
-- [ ] **Step 2.2:** SQLite FTS5 Virtual Table & Sync Triggers
+- [x] **Step 2.2:** SQLite FTS5 Virtual Table & Sync Triggers (`0002_fts5_search.py`, `Post_Search`, guarded `post_ai`/`post_ad`/`post_au`)
 - [ ] **Step 2.3:** Cloudflare Access Zero-Trust Origin Middleware
 - [ ] **Phase 3:** Django Ninja API & Direct-to-R2 Authoring Pipeline
 - [ ] **Phase 4:** SvelteKit Frontend, Type Sync & Runtime Markdown AST

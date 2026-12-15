@@ -319,3 +319,100 @@ def test_category_restrict_post_media_set_null_and_post_tag_cascade() -> None:
 
     category.delete()
     assert Category.objects.count() == 0
+
+
+def _fts5_match_ids(query: str) -> list[int]:
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT rowid FROM Post_Search WHERE Post_Search MATCH %s ORDER BY rowid;",
+            [query],
+        )
+        return [row[0] for row in cursor.fetchall()]
+
+
+@pytest.mark.django_db
+def test_fts5_indexes_published_posts_with_porter_stemming() -> None:
+    """Published posts index into Post_Search with porter unicode61 stemming; drafts stay out."""
+    category = Category.objects.create(slug="field-notes", name="Field Notes", icon_key="compass")
+    now = timezone.now()
+
+    published = Post.objects.create(
+        title="Diving Cold Kelp Forests",
+        slug="diving-cold-kelp-forests",
+        excerpt="Sub-50F Monterey visibility notes.",
+        content_markdown="Logging nitrogen loading and drysuit trim.",
+        category=category,
+        published_at=now - timedelta(hours=1),
+        published_local_date=date(2025, 10, 12),
+        is_draft=False,
+    )
+    Post.objects.create(
+        title="Secret Draft Diving Notes",
+        slug="secret-draft-diving-notes",
+        excerpt="Unpublished draft.",
+        content_markdown="Should never appear in Post_Search while is_draft=1.",
+        category=category,
+        published_at=now - timedelta(hours=1),
+        published_local_date=date(2025, 10, 12),
+        is_draft=True,
+    )
+
+    # Porter stemming matches "diving" via "dive" and "logging" via "log"
+    assert _fts5_match_ids("dive") == [published.id]
+    assert _fts5_match_ids("log") == [published.id]
+    assert _fts5_match_ids("visibility") == [published.id]
+    assert _fts5_match_ids("Secret") == []
+
+
+@pytest.mark.django_db
+def test_fts5_triggers_sync_draft_publish_edit_unpublish_and_delete() -> None:
+    """Guarded INSERT/UPDATE/DELETE triggers stay consistent across draft/publish transitions."""
+    category = Category.objects.create(slug="training", name="Training", icon_key="dumbbell")
+    now = timezone.now()
+
+    # 1. Draft insert -> draft edit -> draft delete must not corrupt FTS5
+    ephemeral_draft = Post.objects.create(
+        title="Ephemeral Draft",
+        slug="ephemeral-draft",
+        content_markdown="Initial draft body.",
+        category=category,
+        is_draft=True,
+    )
+    ephemeral_draft.title = "Edited Ephemeral Draft"
+    ephemeral_draft.save()
+    ephemeral_draft.delete()
+    assert _fts5_match_ids("Ephemeral") == []
+
+    # 2. Draft -> publish -> edit -> unpublish -> republish -> delete
+    post = Post.objects.create(
+        title="BJJ Guard Retention",
+        slug="bjj-guard-retention",
+        content_markdown="Framing and hip escapes during sparring.",
+        category=category,
+        published_at=now - timedelta(minutes=10),
+        published_local_date=date(2025, 11, 2),
+        is_draft=True,
+    )
+    assert _fts5_match_ids("sparring") == []
+
+    post.is_draft = False
+    post.save()
+    assert _fts5_match_ids("spar") == [post.id]
+
+    post.content_markdown = "Half-guard underhook sweeps and knee-cut passing."
+    post.excerpt = ""
+    post.save()
+    assert _fts5_match_ids("spar") == []
+    assert _fts5_match_ids("sweep") == [post.id]
+
+    post.is_draft = True
+    post.save()
+    assert _fts5_match_ids("sweep") == []
+
+    post.is_draft = False
+    post.save()
+    assert _fts5_match_ids("sweep") == [post.id]
+
+    post.delete()
+    assert _fts5_match_ids("sweep") == []
+
