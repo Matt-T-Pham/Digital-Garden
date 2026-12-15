@@ -1,0 +1,82 @@
+services:
+  backend:
+    image: ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+    container_name: digital-garden-backend
+    working_dir: /workspace/backend
+    volumes:
+      - ..:/workspace:cached
+      - backend_venv:/workspace/backend/.venv
+    ports:
+      - "8000:8000"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      PYTHONUNBUFFERED: "1"
+      UV_PROJECT_ENVIRONMENT: /workspace/backend/.venv
+      UV_LINK_MODE: copy
+      DJANGO_DEBUG: "true"
+      DJANGO_SECRET_KEY: "${DJANGO_SECRET_KEY:-dev-insecure-local-key-change-in-prod}"
+      DJANGO_ALLOWED_HOSTS: "${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}"
+      SQLITE_DB_PATH: /workspace/backend/data/db.sqlite3
+      CF_ACCESS_BYPASS_LOCAL: "${CF_ACCESS_BYPASS_LOCAL:-true}"
+    command: >
+      sh -c "uv sync --frozen &&
+      if [ -f manage.py ]; then
+        uv run --no-sync python manage.py migrate --noinput &&
+        uv run --no-sync python manage.py runserver 0.0.0.0:8000;
+      else
+        echo 'Backend container ready (uv environment synced). Waiting for Django core scaffold (Step 1.2).' &&
+        sleep infinity;
+      fi"
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "/workspace/backend/.venv/bin/python",
+          "-c",
+          "from django.conf import settings; settings.configured or settings.configure(); import django, ninja, pydantic, jwt, cryptography, boto3, PIL",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 5s
+
+  frontend:
+    image: node:22-bookworm-slim
+    container_name: digital-garden-frontend
+    working_dir: /workspace/frontend
+    volumes:
+      - ..:/workspace:cached
+      - frontend_node_modules:/workspace/frontend/node_modules
+    ports:
+      - "5173:5173"
+    env_file:
+      - path: ../.env
+        required: false
+    environment:
+      NODE_ENV: development
+      PUBLIC_API_URL: "http://localhost:8000/api"
+      INTERNAL_API_URL: "http://backend:8000/api"
+      OPENAPI_SCHEMA_URL: "http://backend:8000/api/openapi.json"
+    depends_on:
+      backend:
+        condition: service_healthy
+    command: >
+      sh -c "if [ -f package-lock.json ]; then npm ci; else npm install; fi &&
+      if [ -f svelte.config.js ]; then
+        npm run dev -- --host 0.0.0.0 --port 5173;
+      else
+        echo 'Frontend container ready (Node dependencies installed). Waiting for SvelteKit scaffold (Step 4.1).' &&
+        sleep infinity;
+      fi"
+    healthcheck:
+      test: ["CMD-SHELL", "test -x /workspace/frontend/node_modules/.bin/openapi-typescript"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 10s
+
+volumes:
+  backend_venv:
+  frontend_node_modules:

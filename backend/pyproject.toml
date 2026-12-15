@@ -1,0 +1,34 @@
+[project]
+name = "digital-garden-backend"
+version = "0.1.0"
+description = "Django + Django Ninja monolith with SQLite WAL, FTS5, and Cloudflare R2 media pipeline"
+requires-python = ">=3.12"
+dependencies = [
+    "boto3>=1.35.0,<2.0.0",
+    "cryptography>=43.0.0,<47.0.0",
+    "django>=5.1.0,<6.0.0",
+    "django-ninja>=1.3.0,<2.0.0",
+    "gunicorn>=23.0.0,<24.0.0",
+    "pillow>=11.0.0,<13.0.0",
+    "pydantic>=2.9.0,<3.0.0",
+    "pyjwt>=2.9.0,<3.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.0,<9.0.0",
+    "pytest-django>=4.9.0,<5.0.0",
+    "ruff>=0.8.0,<1.0.0",
+]
+
+[tool.pytest.ini_options]
+DJANGO_SETTINGS_MODULE = "core.settings"
+python_files = ["tests.py", "test_*.py", "*_tests.py"]
+addopts = "-q"
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
