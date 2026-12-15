@@ -528,3 +528,212 @@ def test_published_search_sanitizes_fts5_operators_and_blocks_future_posts() -> 
     assert list(Post.published.search("   --- ???  ")) == []
     assert list(Post.published.search("embargoedtoken")) == []
     assert list(Post.published.search("drafttoken")) == []
+
+
+@pytest.mark.django_db
+def test_api_posts_cursor_pagination_tie_breaking_and_filters(
+    django_assert_num_queries: object,
+) -> None:
+    """GET /api/posts/ enforces Post.published, keyset pagination, and category/tag filtering."""
+    from django.test import Client
+
+    eng = Category.objects.create(slug="engineering", name="Engineering", icon_key="cpu")
+    scuba = Category.objects.create(slug="scuba", name="Scuba", icon_key="waves")
+    arch_tag = Tag.objects.create(slug="software-architecture", name="Software Architecture")
+    camp_tag = Tag.objects.create(slug="car-camping-rav4", name="Car Camping RAV4")
+
+    now = timezone.now()
+    tied_ts = now - timedelta(hours=2)
+
+    p1 = Post.objects.create(
+        title="Oldest Published",
+        slug="oldest-published",
+        content_markdown="Oldest note.",
+        category=scuba,
+        published_at=now - timedelta(days=2),
+        published_local_date=date(2025, 1, 10),
+        is_draft=False,
+    )
+    p2 = Post.objects.create(
+        title="Tied Older ID",
+        slug="tied-older-id",
+        content_markdown="Second note with tied timestamp.",
+        category=eng,
+        published_at=tied_ts,
+        published_local_date=date(2025, 3, 15),
+        is_draft=False,
+    )
+    p3 = Post.objects.create(
+        title="Tied Newer ID",
+        slug="tied-newer-id",
+        content_markdown="Third note with tied timestamp.",
+        category=eng,
+        published_at=tied_ts,
+        published_local_date=date(2025, 3, 15),
+        is_draft=False,
+    )
+    p2.tags.add(arch_tag)
+    p3.tags.add(arch_tag, camp_tag)
+
+    # Draft & future-scheduled posts must never appear in the public feed
+    Post.objects.create(
+        title="Hidden Draft",
+        slug="hidden-draft",
+        content_markdown="Draft content.",
+        category=eng,
+        is_draft=True,
+    )
+    Post.objects.create(
+        title="Hidden Future",
+        slug="hidden-future",
+        content_markdown="Future content.",
+        category=eng,
+        published_at=now + timedelta(days=5),
+        published_local_date=date(2027, 1, 5),
+        is_draft=False,
+    )
+
+    client = Client()
+
+    # Page 1 (limit=2) -> [p3, p2] in constant query count (2 queries: posts+category, tags)
+    with django_assert_num_queries(2):  # type: ignore[operator]
+        page1_res = client.get("/api/posts/?limit=2")
+    assert page1_res.status_code == 200
+    page1 = page1_res.json()
+    assert [item["slug"] for item in page1["items"]] == [p3.slug, p2.slug]
+    assert page1["has_more"] is True
+    assert isinstance(page1["next_cursor"], str)
+
+    # Page 2 using opaque cursor -> [p1] and has_more=False
+    page2_res = client.get(f"/api/posts/?limit=2&cursor={page1['next_cursor']}")
+    assert page2_res.status_code == 200
+    page2 = page2_res.json()
+    assert [item["slug"] for item in page2["items"]] == [p1.slug]
+    assert page2["has_more"] is False
+    assert page2["next_cursor"] is None
+
+    # Category and tag filters
+    cat_res = client.get("/api/posts/?category=scuba")
+    assert cat_res.status_code == 200
+    assert [item["slug"] for item in cat_res.json()["items"]] == [p1.slug]
+
+    tag_res = client.get("/api/posts/?category=engineering&tag=car-camping-rav4")
+    assert tag_res.status_code == 200
+    assert [item["slug"] for item in tag_res.json()["items"]] == [p3.slug]
+
+    # Malformed cursor returns HTTP 400
+    assert client.get("/api/posts/?cursor=not-valid-base64!!!").status_code == 400
+
+
+@pytest.mark.django_db
+def test_api_post_detail_taxonomy_on_this_day_and_search() -> None:
+    """Public detail, taxonomy, on-this-day, and search endpoints honor draft/date isolation."""
+    from django.test import Client
+
+    cat = Category.objects.create(slug="expeditions", name="Expeditions", icon_key="compass")
+    tag = Tag.objects.create(slug="car-camping-rav4", name="Car Camping RAV4")
+    now = timezone.now()
+
+    post = Post.objects.create(
+        title="Leap Day Expedition",
+        slug="leap-day-expedition",
+        content_markdown="# Camp\n\nPacked `car-camping-rav4` sleeping pad for diving.",
+        cover_image_url="https://cdn.example.com/cover.jpg",
+        cover_blurhash="LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+        category=cat,
+        published_at=now - timedelta(days=1),
+        published_local_date=date(2024, 2, 29),
+        is_draft=False,
+    )
+    post.tags.add(tag)
+    PostMedia.objects.create(
+        post=post,
+        r2_object_key="media/2024/camp.jpg",
+        public_url="https://cdn.example.com/media/2024/camp.jpg",
+        width=2400,
+        height=1600,
+        blurhash="LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+        alt_text="Alpine bivouac",
+        camera_metadata_json={"iso": 200},
+    )
+    draft = Post.objects.create(
+        title="Secret Leap Draft",
+        slug="secret-leap-draft",
+        content_markdown="Diving draft should return 404.",
+        category=cat,
+        published_local_date=date(2024, 2, 29),
+        is_draft=True,
+    )
+
+    client = Client()
+
+    # Post detail returns Markdown + media_items for published post; 404 for drafts
+    detail_res = client.get(f"/api/posts/{post.slug}/")
+    assert detail_res.status_code == 200
+    detail = detail_res.json()
+    assert detail["slug"] == post.slug
+    assert detail["content_markdown"] == post.content_markdown
+    assert detail["published_month_day"] == "02-29"
+    assert len(detail["media_items"]) == 1
+    assert detail["media_items"][0]["width"] == 2400
+    assert client.get(f"/api/posts/{draft.slug}/").status_code == 404
+
+    # Taxonomy endpoint
+    tax_res = client.get("/api/taxonomy/")
+    assert tax_res.status_code == 200
+    assert tax_res.json()["categories"][0]["slug"] == "expeditions"
+    assert tax_res.json()["tags"][0]["slug"] == "car-camping-rav4"
+
+    # On This Day supports leap day (02-29) and rejects impossible calendar dates (02-30)
+    otd_res = client.get("/api/on-this-day/?month_day=02-29")
+    assert otd_res.status_code == 200
+    assert otd_res.json()["month_day"] == "02-29"
+    assert [item["slug"] for item in otd_res.json()["items"]] == [post.slug]
+    assert client.get("/api/on-this-day/?month_day=02-30").status_code == 400
+    assert client.get("/api/on-this-day/?month_day=2-9").status_code == 400
+
+    # FTS5 Search endpoint handles Porter stemming, hyphens, and never leaks drafts
+    search_res = client.get("/api/search/?q=dive&category=expeditions&tag=car-camping-rav4")
+    assert search_res.status_code == 200
+    assert [item["slug"] for item in search_res.json()["items"]] == [post.slug]
+
+    hyphen_res = client.get("/api/search/?q=car-camping-rav4")
+    assert hyphen_res.status_code == 200
+    assert [item["slug"] for item in hyphen_res.json()["items"]] == [post.slug]
+
+    assert client.get("/api/search/?q=Secret").json()["items"] == []
+    assert client.get("/api/search/?q=").status_code == 422
+
+
+@pytest.mark.django_db
+def test_openapi_3_1_schema_exposes_all_public_read_endpoints_in_debug_mode() -> None:
+    """OpenAPI 3.1 export exposes every public read endpoint and schema for openapi-typescript."""
+    from django.test import Client
+
+    with override_settings(DEBUG=True, SECURE_SSL_REDIRECT=False):
+        client = Client()
+        res = client.get("/api/openapi.json")
+    assert res.status_code == 200
+    schema = res.json()
+    assert schema["openapi"].startswith("3.1")
+    for path in (
+        "/api/health",
+        "/api/posts/",
+        "/api/posts/{slug}/",
+        "/api/taxonomy/",
+        "/api/on-this-day/",
+        "/api/search/",
+    ):
+        assert path in schema["paths"]
+
+    component_schemas = schema["components"]["schemas"]
+    for schema_name in (
+        "PostFeedPageOut",
+        "PostDetailOut",
+        "PostSummaryOut",
+        "PostMediaOut",
+        "OnThisDayResponseOut",
+        "SearchResponseOut",
+        "TaxonomyOut",
+    ):
+        assert schema_name in component_schemas
