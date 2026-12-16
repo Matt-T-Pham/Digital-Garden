@@ -1,0 +1,17 @@
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+__pycache__/
+*.py[cod]
+*$py.class
+staticfiles/
+data/*.sqlite3
+data/*.sqlite3-wal
+data/*.sqlite3-shm
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.gz
+.coverage
+htmlcov/
