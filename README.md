@@ -82,13 +82,26 @@ Digital-Garden/
 │   │   │   │   ├── CozyImage.svelte     # Zero-CLS BlurHash canvas + Cloudflare srcset
 │   │   │   │   ├── media.ts             # Cloudflare /cdn-cgi/image & EXIF format helpers
 │   │   │   │   └── components.test.ts   # Vitest SSR & Cloudflare transform tests
-│   │   │   └── markdown/
-│   │   │       ├── parser.ts      # unified + remark-directive + DOMPurify AST pipeline
-│   │   │       ├── parser.test.ts # Vitest XSS, directive & GearLoadout SSR tests
-│   │   │       └── GearLoadout.svelte # Interactive Cozy-Tech :::gear-loadout card
+│   │   │   ├── markdown/
+│   │   │   │   ├── parser.ts      # unified + remark-directive + DOMPurify AST pipeline
+│   │   │   │   ├── parser.test.ts # Vitest XSS, directive & GearLoadout SSR tests
+│   │   │   │   └── GearLoadout.svelte # Interactive Cozy-Tech :::gear-loadout card
+│   │   │   ├── timeline.ts        # Year/Month grouping, edge cache headers & RSS/Sitemap XML
+│   │   │   └── timeline.test.ts   # Vitest route loader, edge cache & XML tests
 │   │   └── routes/
 │   │       ├── +layout.svelte     # Global Cozy-Tech shell, nav & Hygge/Gothic toggle
-│   │       └── +page.svelte       # Initial Svelte 5 route shell
+│   │       ├── +page.server.ts    # Edge-cached timeline, taxonomy filters & FTS5 search
+│   │       ├── +page.svelte       # Chronological Year/Month Cozy-Tech archive
+│   │       ├── posts/[slug]/
+│   │       │   ├── +page.server.ts # Edge-cached post detail + runtime Markdown + OG 1200x630
+│   │       │   └── +page.svelte   # Post detail view with OpenGraph tags & GearLoadout
+│   │       ├── on-this-day/
+│   │       │   ├── +page.server.ts # Edge-cached indexed published_month_day lookup
+│   │       │   └── +page.svelte   # Historical entries matching local MM-DD
+│   │       ├── rss.xml/
+│   │       │   └── +server.ts     # Edge-cached RSS 2.0 syndication feed
+│   │       └── sitemap.xml/
+│   │           └── +server.ts     # Edge-cached XML sitemap
 │   ├── cloudflare.config.ts       # Cloudflare Workers config for @sveltejs/adapter-cloudflare v10
 │   ├── package.json               # SvelteKit 3, Cloudflare adapter, unified & OpenAPI tooling
 │   ├── package-lock.json          # Deterministic Node.js lockfile
@@ -201,7 +214,7 @@ docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
 | **Public Read API** | `http://localhost:8000/api/posts/` | Also `/api/posts/{slug}/`, `/api/taxonomy/`, `/api/on-this-day/`, `/api/search/?q=...` |
 | **Authenticated Media API** | `http://localhost:8000/api/media/presign/` | `POST` only; requires Cloudflare Access (or local bypass) + staff session + CSRF (`POST /api/media/` records `Post_Media`) |
 | **Django Admin & R2 Uploader** | `http://localhost:8000/admin/` | Includes `r2_uploader.js` EXIF-scrubbing dropzone on Post add/change forms |
-| **SvelteKit Dev Server** | `http://localhost:5173` | Node container synced; SvelteKit routes arrive in Phase 4 |
+| **SvelteKit Frontend (Cozy-Tech UI)** | `http://localhost:5173` | Timeline (`/`), post detail (`/posts/[slug]`), `/on-this-day`, `/rss.xml`, `/sitemap.xml` |
 
 Stop the stack (preserving named dependency volumes and `backend/data/db.sqlite3`):
 
@@ -395,4 +408,4 @@ Promotion path: `feature/*` or `fix/*` -> `development` -> `uat` -> `main`.
 - [x] **Step 4.1:** SvelteKit Cloudflare Adapter & OpenAPI Type Generation (`vite.config.ts`, `cloudflare.config.ts`, `wrangler.toml`, `tsconfig.json`, `schema.d.ts`, `client.ts`)
 - [x] **Step 4.2:** Runtime Markdown AST Parser & Custom Directives (`unified`, `remark-directive`, `isomorphic-dompurify`, `GearLoadout.svelte`)
 - [x] **Step 5.1:** Cozy-Tech Design Tokens & Zero-CLS Media Components (`app.css`, `CozyCard.svelte`, `CozyImage.svelte`, `media.ts`, `+layout.svelte`)
-- [ ] **Step 5.2:** Public Routes, Edge Caching (`s-maxage`), OpenGraph Tags & `/rss.xml` Syndication
+- [x] **Step 5.2:** Public Routes, Edge Caching (`s-maxage`), OpenGraph Tags & `/rss.xml` / `/sitemap.xml` Syndication
