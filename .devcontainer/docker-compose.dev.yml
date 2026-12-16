@@ -43,7 +43,7 @@ services:
       start_period: 5s
 
   frontend:
-    image: node:22-bookworm-slim
+    image: node:22-bookworm
     container_name: digital-garden-frontend
     working_dir: /workspace/frontend
     volumes:
@@ -64,7 +64,7 @@ services:
         condition: service_healthy
     command: >
       sh -c "if [ -f package-lock.json ]; then npm ci; else npm install; fi &&
-      if [ -f svelte.config.js ]; then
+      if [ -f vite.config.ts ]; then
         npm run dev -- --host 0.0.0.0 --port 5173;
       else
         echo 'Frontend container ready (Node dependencies installed). Waiting for SvelteKit scaffold (Step 4.1).' &&

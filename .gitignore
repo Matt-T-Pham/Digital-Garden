@@ -34,6 +34,7 @@ backend/staticfiles/
 node_modules/
 frontend/node_modules/
 frontend/.svelte-kit/
+frontend/.cloudflare/
 frontend/.wrangler/
 frontend/build/
 frontend/.vite/
