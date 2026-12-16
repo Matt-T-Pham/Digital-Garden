@@ -1,0 +1,6 @@
+name = "digital-garden"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+PUBLIC_API_URL = "http://localhost:8000/api"
