@@ -108,6 +108,9 @@ Digital-Garden/
 │   ├── tsconfig.json              # Strict TypeScript extending $app/tsconfig
 │   ├── vite.config.ts             # SvelteKit 3 plugin, adapter-cloudflare & Vitest config
 │   └── wrangler.toml              # Wrangler CLI edge compatibility configuration
+├── postman/
+│   ├── digital-garden.postman_collection.json # Postman v2.1 API & Edge SSR collection
+│   └── local.postman_environment.json         # Local Docker Postman environment
 ├── .gitignore
 └── README.md
 ```
@@ -341,6 +344,15 @@ curl -fsS http://localhost:8000/api/on-this-day/
 curl -fsS "http://localhost:8000/api/search/?q=garden"
 curl -fsS http://localhost:8000/api/openapi.json | head -c 300
 ```
+
+### Postman Route Testing
+
+Import the bundled Postman Collection v2.1 and Local Environment directly into Postman:
+
+1. Start the local Docker stack (`docker compose -f .devcontainer/docker-compose.dev.yml up -d`).
+2. In Postman, click **Import** and select both `postman/digital-garden.postman_collection.json` and `postman/local.postman_environment.json`.
+3. Select the **Digital Garden Local** environment in the top-right dropdown and set `admin_password` (Current Value only) to the superuser password you created with `manage.py createsuperuser`.
+4. Run folders **01** and **02** for public Django Ninja endpoints, folder **03** in order (`1` -> `6`) to automatically capture Django's `csrftoken` + staff `sessionid` cookies and test `POST /api/media/presign/` & `POST /api/media/` (including negative `422` SVG MIME and GPS/serial EXIF guardrail checks), and folder **04** to verify SvelteKit `s-maxage` edge headers, OpenGraph tags, `/rss.xml`, and `/sitemap.xml`.
 
 ### Containerized Toolchain & Management Commands
 

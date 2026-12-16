@@ -1,0 +1,794 @@
+{
+	"info": {
+		"_postman_id": "7f3b9a84-2a4c-4c1c-9a8d-8e2f4b10c301",
+		"name": "Digital Garden API & Edge Routes",
+		"description": "End-to-end Postman Collection (v2.1) for Digital Garden covering Django Ninja public read routes, Cloudflare Access + Django staff session/CSRF R2 media upload routes, negative security guardrails, and SvelteKit edge-cached SSR/RSS/sitemap routes.",
+		"schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+	},
+	"item": [
+		{
+			"name": "01. System & OpenAPI",
+			"item": [
+				{
+					"name": "Health Check",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200', () => pm.response.to.have.status(200));",
+									"pm.test('Payload reports ok', () => {",
+									"    pm.expect(pm.response.json()).to.eql({ status: 'ok' });",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/api/health",
+							"host": ["{{base_url}}"],
+							"path": ["api", "health"]
+						}
+					}
+				},
+				{
+					"name": "OpenAPI 3.1 Schema (DEBUG=true)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200 in local DEBUG mode', () => pm.response.to.have.status(200));",
+									"const spec = pm.response.json();",
+									"pm.test('Exports OpenAPI 3.1 with core paths', () => {",
+									"    pm.expect(spec.openapi).to.match(/^3\\.1/);",
+									"    ['/api/health', '/api/posts/', '/api/posts/{slug}/', '/api/taxonomy/', '/api/on-this-day/', '/api/search/', '/api/media/presign/', '/api/media/'].forEach((p) => {",
+									"        pm.expect(spec.paths).to.have.property(p);",
+									"    });",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/api/openapi.json",
+							"host": ["{{base_url}}"],
+							"path": ["api", "openapi.json"]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "02. Public Read API",
+			"item": [
+				{
+					"name": "List Taxonomy (Categories & Tags)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200', () => pm.response.to.have.status(200));",
+									"const body = pm.response.json();",
+									"pm.test('Returns categories and tags arrays', () => {",
+									"    pm.expect(body.categories).to.be.an('array');",
+									"    pm.expect(body.tags).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/api/taxonomy/",
+							"host": ["{{base_url}}"],
+							"path": ["api", "taxonomy", ""]
+						}
+					}
+				},
+				{
+					"name": "List Published Posts (Feed Page 1)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200', () => pm.response.to.have.status(200));",
+									"const body = pm.response.json();",
+									"pm.test('Returns cursor-paginated PostFeedPageOut', () => {",
+									"    pm.expect(body.items).to.be.an('array');",
+									"    pm.expect(body.has_more).to.be.a('boolean');",
+									"});",
+									"if (body.items.length > 0) {",
+									"    pm.environment.set('post_slug', body.items[0].slug);",
+									"}",
+									"if (body.next_cursor) {",
+									"    pm.environment.set('next_cursor', body.next_cursor);",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/api/posts/?limit=10",
+							"host": ["{{base_url}}"],
+							"path": ["api", "posts", ""],
+							"query": [
+								{
+									"key": "limit",
+									"value": "10"
+								},
+								{
+									"key": "category",
+									"value": "",
+									"disabled": true
+								},
+								{
+									"key": "tag",
+									"value": "",
+									"disabled": true
+								},
+								{
+									"key": "cursor",
+									"value": "{{next_cursor}}",
+									"disabled": true
+								}
+							]
+						}
+					}
+				},
+				{
+					"name": "Get Published Post by Slug",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Returns 200 for published post (or 404 if post_slug is unset)', () => {",
+									"    pm.expect([200, 404]).to.include(pm.response.code);",
+									"});",
+									"if (pm.response.code === 200) {",
+									"    const post = pm.response.json();",
+									"    pm.expect(post.content_markdown).to.be.a('string');",
+									"    pm.expect(post.media_items).to.be.an('array');",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/api/posts/{{post_slug}}/",
+							"host": ["{{base_url}}"],
+							"path": ["api", "posts", "{{post_slug}}", ""]
+						}
+					}
+				},
+				{
+					"name": "On This Day (Indexed MM-DD)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200', () => pm.response.to.have.status(200));",
+									"const body = pm.response.json();",
+									"pm.test('Echoes requested month_day and items array', () => {",
+									"    pm.expect(body.month_day).to.eql(pm.environment.get('month_day'));",
+									"    pm.expect(body.items).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/api/on-this-day/?month_day={{month_day}}",
+							"host": ["{{base_url}}"],
+							"path": ["api", "on-this-day", ""],
+							"query": [
+								{
+									"key": "month_day",
+									"value": "{{month_day}}"
+								}
+							]
+						}
+					}
+				},
+				{
+					"name": "On This Day (Negative: Invalid Date 02-30 -> 400)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Rejects impossible calendar date with 400', () => pm.response.to.have.status(400));"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/api/on-this-day/?month_day=02-30",
+							"host": ["{{base_url}}"],
+							"path": ["api", "on-this-day", ""],
+							"query": [
+								{
+									"key": "month_day",
+									"value": "02-30"
+								}
+							]
+						}
+					}
+				},
+				{
+					"name": "Full-Text Search (SQLite FTS5 BM25)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200', () => pm.response.to.have.status(200));",
+									"const body = pm.response.json();",
+									"pm.test('Returns query echo and ranked items array', () => {",
+									"    pm.expect(body.query).to.eql(pm.environment.get('search_query'));",
+									"    pm.expect(body.items).to.be.an('array');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Accept",
+								"value": "application/json"
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/api/search/?q={{search_query}}&limit=20",
+							"host": ["{{base_url}}"],
+							"path": ["api", "search", ""],
+							"query": [
+								{
+									"key": "q",
+									"value": "{{search_query}}"
+								},
+								{
+									"key": "limit",
+									"value": "20"
+								},
+								{
+									"key": "category",
+									"value": "",
+									"disabled": true
+								},
+								{
+									"key": "tag",
+									"value": "",
+									"disabled": true
+								}
+							]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "03. Auth & Direct-to-R2 Media API",
+			"item": [
+				{
+					"name": "1. Fetch Admin CSRF Cookie",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Login page loads (200)', () => pm.response.to.have.status(200));",
+									"const token = pm.cookies.get('csrftoken');",
+									"pm.test('Captured csrftoken cookie', () => pm.expect(token).to.be.a('string').and.not.empty);",
+									"if (token) pm.environment.set('csrf_token', token);"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"header": [
+							{
+								"key": "Cf-Access-Jwt-Assertion",
+								"value": "{{cf_access_jwt}}",
+								"disabled": true
+							}
+						],
+						"url": {
+							"raw": "{{base_url}}/admin/login/",
+							"host": ["{{base_url}}"],
+							"path": ["admin", "login", ""]
+						}
+					}
+				},
+				{
+					"name": "2. Authenticate Django Staff Session",
+					"protocolProfileBehavior": {
+						"followRedirects": false
+					},
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Login redirects to /admin/ (302)', () => pm.response.to.have.status(302));",
+									"pm.test('Authenticated sessionid cookie set', () => {",
+									"    pm.expect(pm.cookies.get('sessionid')).to.be.a('string').and.not.empty;",
+									"});",
+									"const rotated = pm.cookies.get('csrftoken');",
+									"if (rotated) pm.environment.set('csrf_token', rotated);"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Referer",
+								"value": "{{base_url}}/admin/login/"
+							},
+							{
+								"key": "Cf-Access-Jwt-Assertion",
+								"value": "{{cf_access_jwt}}",
+								"disabled": true
+							}
+						],
+						"body": {
+							"mode": "urlencoded",
+							"urlencoded": [
+								{
+									"key": "username",
+									"value": "{{admin_username}}",
+									"type": "text"
+								},
+								{
+									"key": "password",
+									"value": "{{admin_password}}",
+									"type": "text"
+								},
+								{
+									"key": "csrfmiddlewaretoken",
+									"value": "{{csrf_token}}",
+									"type": "text"
+								},
+								{
+									"key": "next",
+									"value": "/admin/",
+									"type": "text"
+								}
+							]
+						},
+						"url": {
+							"raw": "{{base_url}}/admin/login/",
+							"host": ["{{base_url}}"],
+							"path": ["admin", "login", ""]
+						}
+					}
+				},
+				{
+					"name": "3. Presign 60s Cloudflare R2 PUT URL",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Returns 200 when R2 configured, or 503 if R2 env vars are blank', () => {",
+									"    pm.expect([200, 503]).to.include(pm.response.code);",
+									"});",
+									"if (pm.response.code === 200) {",
+									"    const body = pm.response.json();",
+									"    pm.expect(body.expires_in).to.eql(60);",
+									"    pm.expect(body.required_headers['Content-Type']).to.eql('image/webp');",
+									"    pm.environment.set('r2_object_key', body.r2_object_key);",
+									"    pm.environment.set('upload_url', body.upload_url);",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-CSRFToken",
+								"value": "{{csrf_token}}"
+							},
+							{
+								"key": "Referer",
+								"value": "{{base_url}}/"
+							},
+							{
+								"key": "Cf-Access-Jwt-Assertion",
+								"value": "{{cf_access_jwt}}",
+								"disabled": true
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"filename\": \"monterey-kelp-dive.webp\",\n  \"content_type\": \"image/webp\",\n  \"content_length\": 54321\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/api/media/presign/",
+							"host": ["{{base_url}}"],
+							"path": ["api", "media", "presign", ""]
+						}
+					}
+				},
+				{
+					"name": "4. Presign (Negative: Disallowed SVG MIME -> 422)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Rejects SVG MIME type with 422', () => pm.response.to.have.status(422));"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-CSRFToken",
+								"value": "{{csrf_token}}"
+							},
+							{
+								"key": "Referer",
+								"value": "{{base_url}}/"
+							},
+							{
+								"key": "Cf-Access-Jwt-Assertion",
+								"value": "{{cf_access_jwt}}",
+								"disabled": true
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"filename\": \"xss.svg\",\n  \"content_type\": \"image/svg+xml\",\n  \"content_length\": 512\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/api/media/presign/",
+							"host": ["{{base_url}}"],
+							"path": ["api", "media", "presign", ""]
+						}
+					}
+				},
+				{
+					"name": "5. Register PostMedia (Allowlisted EXIF)",
+					"event": [
+						{
+							"listen": "prerequest",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"if (!pm.environment.get('r2_object_key')) {",
+									"    const hex = Array.from({ length: 32 }, () => Math.floor(Math.random() * 16).toString(16)).join('');",
+									"    pm.environment.set('r2_object_key', `media/2026/12/${hex}-postman-test.webp`);",
+									"}"
+								]
+							}
+						},
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Returns 201 when R2_PUBLIC_BASE_URL is configured (or 503 if blank)', () => {",
+									"    pm.expect([201, 503]).to.include(pm.response.code);",
+									"});",
+									"if (pm.response.code === 201) {",
+									"    pm.environment.set('r2_object_key', '');",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-CSRFToken",
+								"value": "{{csrf_token}}"
+							},
+							{
+								"key": "Referer",
+								"value": "{{base_url}}/"
+							},
+							{
+								"key": "Cf-Access-Jwt-Assertion",
+								"value": "{{cf_access_jwt}}",
+								"disabled": true
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"post_id\": null,\n  \"r2_object_key\": \"{{r2_object_key}}\",\n  \"width\": 1920,\n  \"height\": 1280,\n  \"blurhash\": \"LEHV6nWB2yk8pyo0adR*.7kCMdnj\",\n  \"alt_text\": \"Monterey kelp canopy\",\n  \"camera_metadata_json\": {\n    \"make\": \"Fujifilm\",\n    \"model\": \"X-T5\",\n    \"lens_model\": \"XF35mmF1.4 R\",\n    \"focal_length_mm\": 35,\n    \"aperture_f\": 2.0,\n    \"shutter_speed\": \"1/500\",\n    \"iso\": 200\n  }\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/api/media/",
+							"host": ["{{base_url}}"],
+							"path": ["api", "media", ""]
+						}
+					}
+				},
+				{
+					"name": "6. Register PostMedia (Negative: GPS/Serial EXIF -> 422)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Blocks sensitive GPS/serial EXIF keys with 422', () => pm.response.to.have.status(422));"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "POST",
+						"header": [
+							{
+								"key": "Content-Type",
+								"value": "application/json"
+							},
+							{
+								"key": "X-CSRFToken",
+								"value": "{{csrf_token}}"
+							},
+							{
+								"key": "Referer",
+								"value": "{{base_url}}/"
+							},
+							{
+								"key": "Cf-Access-Jwt-Assertion",
+								"value": "{{cf_access_jwt}}",
+								"disabled": true
+							}
+						],
+						"body": {
+							"mode": "raw",
+							"raw": "{\n  \"post_id\": null,\n  \"r2_object_key\": \"media/2026/12/0123456789abcdef0123456789abcdef-gps-blocked.webp\",\n  \"width\": 1920,\n  \"height\": 1280,\n  \"blurhash\": \"LEHV6nWB2yk8pyo0adR*.7kCMdnj\",\n  \"camera_metadata_json\": {\n    \"make\": \"Fujifilm\",\n    \"gps_latitude\": 36.6002,\n    \"serial_number\": \"SN-SECRET-999\"\n  }\n}"
+						},
+						"url": {
+							"raw": "{{base_url}}/api/media/",
+							"host": ["{{base_url}}"],
+							"path": ["api", "media", ""]
+						}
+					}
+				}
+			]
+		},
+		{
+			"name": "04. Frontend Edge SSR & Syndication",
+			"item": [
+				{
+					"name": "Timeline Page (Edge s-maxage)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200', () => pm.response.to.have.status(200));",
+									"pm.test('Sets s-maxage stale-while-revalidate header', () => {",
+									"    const cc = pm.response.headers.get('Cache-Control') || '';",
+									"    pm.expect(cc).to.include('s-maxage=300');",
+									"    pm.expect(cc).to.include('stale-while-revalidate=');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"url": {
+							"raw": "{{frontend_url}}/",
+							"host": ["{{frontend_url}}"],
+							"path": [""]
+						}
+					}
+				},
+				{
+					"name": "Post Detail Page (OpenGraph + s-maxage)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200 when post_slug exists (or 404 if unset)', () => {",
+									"    pm.expect([200, 404]).to.include(pm.response.code);",
+									"});",
+									"if (pm.response.code === 200) {",
+									"    pm.expect(pm.response.headers.get('Cache-Control')).to.include('s-maxage=600');",
+									"    pm.expect(pm.response.text()).to.include('property=\"og:title\"');",
+									"}"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"url": {
+							"raw": "{{frontend_url}}/posts/{{post_slug}}",
+							"host": ["{{frontend_url}}"],
+							"path": ["posts", "{{post_slug}}"]
+						}
+					}
+				},
+				{
+					"name": "On This Day Page",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200', () => pm.response.to.have.status(200));",
+									"pm.test('Sets s-maxage=300 header', () => {",
+									"    pm.expect(pm.response.headers.get('Cache-Control')).to.include('s-maxage=300');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"url": {
+							"raw": "{{frontend_url}}/on-this-day?month_day={{month_day}}",
+							"host": ["{{frontend_url}}"],
+							"path": ["on-this-day"],
+							"query": [
+								{
+									"key": "month_day",
+									"value": "{{month_day}}"
+								}
+							]
+						}
+					}
+				},
+				{
+					"name": "RSS 2.0 Syndication Feed (/rss.xml)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200', () => pm.response.to.have.status(200));",
+									"pm.test('Returns application/rss+xml with s-maxage=900', () => {",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/rss+xml');",
+									"    pm.expect(pm.response.headers.get('Cache-Control')).to.include('s-maxage=900');",
+									"    pm.expect(pm.response.text()).to.include('<rss version=\"2.0\"');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"url": {
+							"raw": "{{frontend_url}}/rss.xml",
+							"host": ["{{frontend_url}}"],
+							"path": ["rss.xml"]
+						}
+					}
+				},
+				{
+					"name": "XML Sitemap (/sitemap.xml)",
+					"event": [
+						{
+							"listen": "test",
+							"script": {
+								"type": "text/javascript",
+								"exec": [
+									"pm.test('Status is 200', () => pm.response.to.have.status(200));",
+									"pm.test('Returns application/xml with s-maxage=900', () => {",
+									"    pm.expect(pm.response.headers.get('Content-Type')).to.include('application/xml');",
+									"    pm.expect(pm.response.headers.get('Cache-Control')).to.include('s-maxage=900');",
+									"    pm.expect(pm.response.text()).to.include('<urlset');",
+									"});"
+								]
+							}
+						}
+					],
+					"request": {
+						"method": "GET",
+						"url": {
+							"raw": "{{frontend_url}}/sitemap.xml",
+							"host": ["{{frontend_url}}"],
+							"path": ["sitemap.xml"]
+						}
+					}
+				}
+			]
+		}
+	]
+}
