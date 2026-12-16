@@ -48,6 +48,7 @@ Digital-Garden/
 │   │   └── wsgi.py                # Gunicorn WSGI entrypoint
 │   ├── content/
 │   │   ├── management/commands/
+│   │   │   ├── seed_demo_data.py  # Idempotent local demo posts, loadouts & Pillow WebP media
 │   │   │   └── snapshot_db.py     # Daily SQLite VACUUM INTO cold-archive command
 │   │   ├── migrations/            # Schema, CheckConstraints, and FTS5 sync triggers
 │   │   ├── static/content/js/
@@ -205,6 +206,18 @@ Create a local Django Admin superuser (first-time setup for your local `backend/
 ```bash
 docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
   uv run --no-sync python manage.py createsuperuser
+```
+
+Populate your local database with realistic dummy posts (multi-year archive, `:::gear-loadout` cards, On This Day entries for today + `02-29`, draft/future isolation fixtures) and locally generated Cozy-Tech Pillow `.webp` images + BlurHashes:
+
+```bash
+# Seed demo data & local WebP images (safe to re-run; idempotent)
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
+  uv run --no-sync python manage.py seed_demo_data
+
+# Remove seeded demo posts, media rows, and generated WebP files
+docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
+  uv run --no-sync python manage.py seed_demo_data --clear
 ```
 
 ### Local Services & Available Endpoints
