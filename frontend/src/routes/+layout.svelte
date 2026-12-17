@@ -208,10 +208,11 @@
 						<TimelineView
 							data={win.data as unknown as TimelineViewData}
 							inWindow={true}
-							onOpenPost={(slug, title) =>
+							onOpenPost={(slug, title, newWindow) =>
 								void wm.openWindow(`/posts/${encodeURIComponent(slug)}`, {
 									appType: 'post',
-									title
+									title,
+									replaceWindowId: newWindow ? undefined : win.id
 								})}
 							onNavigateFilter={(href) =>
 								void wm.openWindow(href, {
@@ -228,15 +229,20 @@
 						<PostDetailView
 							data={win.data as unknown as PostDetailViewData}
 							inWindow={true}
-							onOpenPath={(path, title) => void wm.openWindow(path, { title })}
+							onOpenPath={(path, title) =>
+								void wm.openWindow(path, {
+									title,
+									replaceWindowId: win.id
+								})}
 						/>
 					{:else if win.appType === 'on-this-day' && win.data}
 						<OnThisDayView
 							data={win.data as unknown as OnThisDayViewData}
-							onOpenPost={(slug, title) =>
+							onOpenPost={(slug, title, newWindow) =>
 								void wm.openWindow(`/posts/${encodeURIComponent(slug)}`, {
 									appType: 'post',
-									title
+									title,
+									replaceWindowId: newWindow ? undefined : win.id
 								})}
 							onNavigateMonthDay={(href) =>
 								void wm.openWindow(href, {
@@ -249,7 +255,9 @@
 							onOpenPost={(slug, title) =>
 								void wm.openWindow(`/posts/${encodeURIComponent(slug)}`, {
 									appType: 'post',
-									title
+									title,
+									replaceWindowId: win.id,
+									centered: true
 								})}
 						/>
 					{:else if win.appType === 'about'}

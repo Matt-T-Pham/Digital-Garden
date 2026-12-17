@@ -28,6 +28,14 @@
 
 	let dragging = $state(false);
 	let resizing = $state(false);
+	let bodyEl = $state<HTMLDivElement | null>(null);
+
+	$effect(() => {
+		void win.path;
+		if (bodyEl) {
+			bodyEl.scrollTop = 0;
+		}
+	});
 
 	let startPointerX = 0;
 	let startPointerY = 0;
@@ -195,7 +203,7 @@
 		</div>
 	</header>
 
-	<div class="os-window__body">
+	<div class="os-window__body" bind:this={bodyEl}>
 		{#if win.loading}
 			<div class="os-window__state" role="status" aria-live="polite">
 				<span class="os-window__spinner" aria-hidden="true"></span>

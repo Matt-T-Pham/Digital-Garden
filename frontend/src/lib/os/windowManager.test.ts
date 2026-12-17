@@ -23,7 +23,7 @@ describe('DesktopWindowManager geometry and window reconciliation', () => {
 		expect(clamped.y).toBe(OS_MENUBAR_HEIGHT + 10);
 	});
 
-	it('hydrates a single centered Field Logs Explorer window and cascades newly opened Reader windows', async () => {
+	it('replaces the centered focused window in-place on post click, supports Shift+Click cascade, and reconciles open paths', async () => {
 		const syncedRoutes: string[] = [];
 		const loader = vi.fn(async (path: string) => ({
 			post: { title: `Loaded ${path}` }
@@ -36,42 +36,60 @@ describe('DesktopWindowManager geometry and window reconciliation', () => {
 		});
 
 		// 1. Single centered Explorer window on `/`
-		const explorer = wm.hydrateInitialRoute('/', { posts: [] });
+		const mainWin = wm.hydrateInitialRoute('/', { posts: [] });
 		const expectedCentered = computeCenteredRect('timeline', { width: 1440, height: 900 });
 		expect(wm.windows).toHaveLength(1);
-		expect(explorer.appType).toBe('timeline');
-		expect(explorer.x).toBe(expectedCentered.x);
-		expect(explorer.y).toBe(expectedCentered.y);
+		expect(mainWin.appType).toBe('timeline');
+		expect(mainWin.x).toBe(expectedCentered.x);
+		expect(mainWin.y).toBe(expectedCentered.y);
 
-		// 2. Normal click on a post spawns a new cascading Reader window
-		const reader1 = await wm.openWindow('/posts/kelp-drift', { title: 'Kelp Drift' });
-		expect(wm.windows).toHaveLength(2);
-		expect(reader1.appType).toBe('post');
-		expect(reader1.x).toBe(explorer.x + CASCADE_STEP_PX);
-		expect(reader1.y).toBe(explorer.y + CASCADE_STEP_PX);
-		expect(reader1.zIndex).toBeGreaterThan(explorer.zIndex);
+		// 2. Normal post click replaces the focused window in-place in the center
+		const replaced = await wm.openWindow('/posts/kelp-drift', {
+			appType: 'post',
+			title: 'Kelp Drift',
+			replaceWindowId: mainWin.id
+		});
+		expect(wm.windows).toHaveLength(1);
+		expect(replaced.id).toBe(mainWin.id);
+		expect(replaced.appType).toBe('post');
+		expect(replaced.path).toBe('/posts/kelp-drift');
+		expect(replaced.x).toBe(expectedCentered.x);
+		expect(replaced.y).toBe(expectedCentered.y);
 		expect(loader).toHaveBeenCalledWith('/posts/kelp-drift');
 		expect(syncedRoutes.at(-1)).toBe('/posts/kelp-drift');
 
-		// 3. Re-opening the same post path reconciles instead of spawning a duplicate
-		wm.minimizeWindow(reader1.id);
+		// 3. Shift+Click (no replaceWindowId) spawns a new cascading Reader window
+		const cascaded = await wm.openWindow('/posts/rav4-camp', {
+			appType: 'post',
+			title: 'RAV4 Camp'
+		});
+		expect(wm.windows).toHaveLength(2);
+		expect(cascaded.x).toBe(mainWin.x + CASCADE_STEP_PX);
+		expect(cascaded.y).toBe(mainWin.y + CASCADE_STEP_PX);
+		expect(cascaded.zIndex).toBeGreaterThan(mainWin.zIndex);
+
+		// 4. Re-opening an already open post path reconciles instead of duplicating
+		wm.minimizeWindow(cascaded.id);
 		expect(wm.minimizedWindows).toHaveLength(1);
 
-		const reconciled = await wm.openWindow('/posts/kelp-drift/');
+		const reconciled = await wm.openWindow('/posts/rav4-camp/', {
+			replaceWindowId: mainWin.id
+		});
 		expect(wm.windows).toHaveLength(2);
-		expect(reconciled.id).toBe(reader1.id);
+		expect(reconciled.id).toBe(cascaded.id);
 		expect(reconciled.minimized).toBe(false);
-		expect(wm.focusedWindow?.id).toBe(reader1.id);
+		expect(wm.focusedWindow?.id).toBe(cascaded.id);
 
-		// 4. In-place category filter replaces Explorer content without opening a 3rd window
+		// 5. Navigating back to Field Logs replaces in-place without opening a 3rd window
 		await wm.openWindow('/?category=scuba', {
 			appType: 'timeline',
-			replaceWindowId: explorer.id,
+			replaceWindowId: mainWin.id,
 			data: { activeCategory: 'scuba', posts: [] }
 		});
 		expect(wm.windows).toHaveLength(2);
-		expect(explorer.path).toBe('/?category=scuba');
-		expect(explorer.title).toBe('Field Logs — scuba');
+		expect(mainWin.path).toBe('/?category=scuba');
+		expect(mainWin.appType).toBe('timeline');
+		expect(mainWin.title).toBe('Field Logs — scuba');
 	});
 
 	it('supports maximize/restore, left/right snapping, close, wallpaper cycling, and responsive Reader Mode fallback', async () => {
