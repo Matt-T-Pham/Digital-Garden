@@ -1083,3 +1083,61 @@ def test_admin_post_editor_renders_r2_dropzone_and_auto_links_uploaded_media() -
 
     unlinked.refresh_from_db()
     assert unlinked.post_id == post.id
+
+
+@pytest.mark.django_db
+def test_seed_demo_data_command_is_idempotent_creates_media_and_supports_clear(
+    tmp_path: Path,
+) -> None:
+    """seed_demo_data enforces DEBUG guard, seeds idempotently, and supports --clear."""
+    from django.core.management import CommandError, call_command
+
+    media_dir = tmp_path / "demo_media"
+
+    # 1. Production safety guard blocks execution when DEBUG=False without --force.
+    with override_settings(DEBUG=False):
+        with pytest.raises(CommandError, match="DJANGO_DEBUG is false"):
+            call_command("seed_demo_data", media_dir=str(media_dir))
+
+    # 2. First seed populates categories, tags, published/draft/future posts, FTS5, and WebP files.
+    with override_settings(DEBUG=True):
+        call_command("seed_demo_data", media_dir=str(media_dir))
+
+        assert Category.objects.count() == 5
+        assert Tag.objects.count() == 10
+        assert Post.objects.filter(slug__startswith="demo-").count() == 14
+        assert Post.published.filter(slug__startswith="demo-").count() == 12
+        assert not Post.published.filter(slug="demo-secret-draft-notes").exists()
+        assert not Post.published.filter(slug="demo-future-expedition-plan").exists()
+
+        # On This Day covers leap day 02-29 and FTS5 indexes published posts without leaking drafts.
+        assert (
+            Post.published.on_this_day("02-29").filter(slug="demo-leap-day-alpine-bivouac").exists()
+        )
+        assert (
+            Post.published.search("car-camping-rav4")
+            .filter(slug="demo-rav4-eastern-sierra-camp")
+            .exists()
+        )
+        assert not Post.published.search("Secret Cave Survey").exists()
+
+        # Pillow WebP files and 28-char Wolt 4x3 BlurHashes are generated on disk and in PostMedia.
+        webp_files = list(media_dir.glob("*.webp"))
+        assert len(webp_files) == 8
+        assert all(p.stat().st_size > 100 for p in webp_files)
+        demo_media = list(PostMedia.objects.filter(r2_object_key__startswith="media/demo/"))
+        assert len(demo_media) >= 8
+        assert all(len(m.blurhash) == 28 and m.width > 0 and m.height > 0 for m in demo_media)
+
+        # 3. Re-running is strictly idempotent (zero duplicate posts or media rows).
+        call_command("seed_demo_data", media_dir=str(media_dir))
+        assert Post.objects.filter(slug__startswith="demo-").count() == 14
+        assert PostMedia.objects.filter(r2_object_key__startswith="media/demo/").count() == len(
+            demo_media
+        )
+
+        # 4. --clear deletes demo posts, demo PostMedia rows, and generated WebP files.
+        call_command("seed_demo_data", clear=True, media_dir=str(media_dir))
+        assert Post.objects.filter(slug__startswith="demo-").count() == 0
+        assert PostMedia.objects.filter(r2_object_key__startswith="media/demo/").count() == 0
+        assert list(media_dir.glob("*.webp")) == []
