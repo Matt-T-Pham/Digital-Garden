@@ -20,6 +20,9 @@
 	--color-accent-secondary: #58725b;
 	--color-code-bg: #eae2d3;
 	--color-focus-ring: #b85c38;
+	--color-dot-close: #c25b3f;
+	--color-dot-minimize: #cfa048;
+	--color-dot-maximize: #5c7d60;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -40,6 +43,9 @@
 		--color-accent-secondary: #6f9475;
 		--color-code-bg: #151917;
 		--color-focus-ring: #d47a52;
+		--color-dot-close: #d47a52;
+		--color-dot-minimize: #d4a657;
+		--color-dot-maximize: #6f9475;
 	}
 }
 
@@ -60,6 +66,9 @@
 	--color-accent-secondary: #6f9475;
 	--color-code-bg: #151917;
 	--color-focus-ring: #d47a52;
+	--color-dot-close: #d47a52;
+	--color-dot-minimize: #d4a657;
+	--color-dot-maximize: #6f9475;
 }
 
 :root {
