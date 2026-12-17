@@ -13,7 +13,7 @@
 	<CozyCard as="section" class="about-card">
 		<h3>Workspace Controls</h3>
 		<ul>
-			<li><strong>Click any post card</strong> to open a new cascading Reader window alongside the Explorer.</li>
+			<li><strong>Click any post card</strong> to open it right inside the focused window (<strong>Shift+Click</strong> to open in a new side-by-side window).</li>
 			<li><strong>Drag title bars</strong> to arrange windows side-by-side; double-click to maximize, or use <code>◧</code> / <code>◨</code> to snap halves.</li>
 			<li><strong>Press <code>⌘K</code> / <code>Ctrl+K</code></strong> to open SQLite FTS5 Spotlight search.</li>
 			<li><strong>Toggle Reader Mode</strong> anytime from the top menu bar for a linear single-column reading view (automatic on mobile).</li>
