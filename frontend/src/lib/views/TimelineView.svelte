@@ -18,7 +18,7 @@
 	interface Props {
 		data: TimelineViewData;
 		inWindow?: boolean;
-		onOpenPost?: (slug: string, title?: string) => void;
+		onOpenPost?: (slug: string, title?: string, newWindow?: boolean) => void;
 		onNavigateFilter?: (href: string) => void;
 		onOpenOnThisDay?: () => void;
 	}
@@ -246,9 +246,15 @@
 											href={`/posts/${post.slug}`}
 											class="post-card"
 											onclick={(e) => {
-												if (onOpenPost && isPlainClick(e)) {
+												if (
+													onOpenPost &&
+													!e.metaKey &&
+													!e.ctrlKey &&
+													!e.altKey &&
+													e.button === 0
+												) {
 													e.preventDefault();
-													onOpenPost(post.slug, post.title);
+													onOpenPost(post.slug, post.title, e.shiftKey);
 												}
 											}}
 										>

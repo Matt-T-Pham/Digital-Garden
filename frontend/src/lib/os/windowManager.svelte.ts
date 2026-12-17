@@ -338,29 +338,10 @@ export class DesktopWindowManager {
 		const appType = options.appType ?? resolveAppTypeFromPath(normalizedPath);
 		const defaults = DEFAULT_WINDOW_DIMENSIONS[appType];
 
-		// 1. In-place replacement (e.g., filtering categories/tags or pagination inside Explorer)
-		if (options.replaceWindowId) {
-			const target = this.windows.find((w) => w.id === options.replaceWindowId);
-			if (target) {
-				target.path = normalizedPath;
-				target.appType = appType;
-				target.minimized = false;
-				target.error = null;
-				this.bringToFront(target.id);
-				if (options.data !== undefined) {
-					target.data = options.data;
-					target.loading = false;
-					target.title = options.title ?? deriveTitleFromPath(normalizedPath, appType, options.data);
-				} else if (this.loader && !normalizedPath.startsWith('app://')) {
-					target.loading = true;
-					await this.populateWindowData(target, normalizedPath, options.title);
-				}
-				return target;
-			}
-		}
-
-		// 2. Smart Route-to-Window Reconciliation: focus existing window instead of duplicating
-		const existing = this.windows.find((w) => w.path === normalizedPath);
+		// 1. Smart Route-to-Window Reconciliation: focus existing window instead of duplicating
+		const existing = this.windows.find(
+			(w) => w.path === normalizedPath && w.id !== options.replaceWindowId
+		);
 		if (existing) {
 			existing.minimized = false;
 			if (options.data !== undefined) {
@@ -370,6 +351,38 @@ export class DesktopWindowManager {
 			}
 			this.bringToFront(existing.id);
 			return existing;
+		}
+
+		// 2. In-place replacement inside the focused window (default for post navigation & filters)
+		if (options.replaceWindowId) {
+			const target = this.windows.find((w) => w.id === options.replaceWindowId);
+			if (target) {
+				target.path = normalizedPath;
+				target.appType = appType;
+				target.minWidth = defaults.minWidth;
+				target.minHeight = defaults.minHeight;
+				target.minimized = false;
+				target.error = null;
+				if (options.centered && !target.maximized) {
+					const centeredRect = computeCenteredRect(appType, this.viewport);
+					target.x = centeredRect.x;
+					target.y = centeredRect.y;
+					target.width = centeredRect.width;
+					target.height = centeredRect.height;
+				}
+				this.bringToFront(target.id);
+				if (options.data !== undefined) {
+					target.data = options.data;
+					target.loading = false;
+					target.title = options.title ?? deriveTitleFromPath(normalizedPath, appType, options.data);
+				} else if (this.loader && !normalizedPath.startsWith('app://')) {
+					target.data = null;
+					target.title = options.title ?? deriveTitleFromPath(normalizedPath, appType, null);
+					target.loading = true;
+					await this.populateWindowData(target, normalizedPath, options.title);
+				}
+				return target;
+			}
 		}
 
 		// 3. Spawn a new cascading window (or centered when requested / first window)
