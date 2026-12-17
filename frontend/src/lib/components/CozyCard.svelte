@@ -7,6 +7,7 @@
 		padded?: boolean;
 		as?: 'article' | 'div' | 'section';
 		class?: string;
+		onclick?: (event: MouseEvent) => void;
 		children: Snippet;
 	}
 
@@ -16,6 +17,7 @@
 		padded = true,
 		as = 'article',
 		class: className = '',
+		onclick,
 		children
 	}: Props = $props();
 
@@ -25,6 +27,7 @@
 {#if href}
 	<a
 		{href}
+		{onclick}
 		class={['cozy-card', 'cozy-card--link', padded && 'cozy-card--padded', className]}
 	>
 		{@render children()}

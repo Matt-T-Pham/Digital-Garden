@@ -87,12 +87,29 @@ Digital-Garden/
 │   │   │   │   ├── parser.ts      # unified + remark-directive + DOMPurify AST pipeline
 │   │   │   │   ├── parser.test.ts # Vitest XSS, directive & GearLoadout SSR tests
 │   │   │   │   └── GearLoadout.svelte # Interactive Cozy-Tech :::gear-loadout card
+│   │   │   ├── os/
+│   │   │   │   ├── windowManager.svelte.ts # Svelte 5 rune multi-window OS state & reconciliation
+│   │   │   │   ├── windowManager.test.ts   # Vitest window manager, OS chrome & search proxy tests
+│   │   │   │   ├── AppWindow.svelte        # Draggable/resizable window with Hygge/Gothic dots
+│   │   │   │   ├── MenuBar.svelte          # Top OS bar (Search ⌘K, Wallpapers, Reader Mode, Theme)
+│   │   │   │   ├── DesktopIcons.svelte     # Margin app icons & live taxonomy category folders
+│   │   │   │   ├── Dock.svelte             # Floating open/minimized window taskbar
+│   │   │   │   ├── Wallpaper.svelte        # Theme-reactive SVG/CSS Cozy-Tech wallpapers
+│   │   │   │   ├── SpotlightSearch.svelte  # Instant FTS5 ⌘K search window
+│   │   │   │   └── AboutView.svelte        # README.md workspace guide window
+│   │   │   ├── views/
+│   │   │   │   ├── TimelineView.svelte     # File Explorer timeline view (OS + Reader Mode)
+│   │   │   │   ├── PostDetailView.svelte   # Document Reader view (OS + Reader Mode)
+│   │   │   │   └── OnThisDayView.svelte    # Almanac view (OS + Reader Mode)
 │   │   │   ├── timeline.ts        # Year/Month grouping, edge cache headers & RSS/Sitemap XML
 │   │   │   └── timeline.test.ts   # Vitest route loader, edge cache & XML tests
 │   │   └── routes/
-│   │       ├── +layout.svelte     # Global Cozy-Tech shell, nav & Hygge/Gothic toggle
+│   │       ├── +layout.server.ts  # Supplies live taxonomy folders to Desktop OS icons
+│   │       ├── +layout.svelte     # Persistent Desktop OS shell + automatic mobile/Reader Mode
 │   │       ├── +page.server.ts    # Edge-cached timeline, taxonomy filters & FTS5 search
 │   │       ├── +page.svelte       # Chronological Year/Month Cozy-Tech archive
+│   │       ├── api/search/
+│   │       │   └── +server.ts     # Edge-cached FTS5 proxy for Spotlight search
 │   │       ├── posts/[slug]/
 │   │       │   ├── +page.server.ts # Edge-cached post detail + runtime Markdown + OG 1200x630
 │   │       │   └── +page.svelte   # Post detail view with OpenGraph tags & GearLoadout
