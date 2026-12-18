@@ -91,7 +91,7 @@
 						href={`/posts/${post.slug}`}
 						class="spotlight__item"
 						onclick={(e) => {
-							if (!e.metaKey && !e.ctrlKey && !e.shiftKey && e.button === 0) {
+							if (!e.metaKey && !e.ctrlKey && !e.altKey && e.button === 0) {
 								e.preventDefault();
 								onOpenPost(post.slug, post.title);
 							}
@@ -109,7 +109,7 @@
 	{:else}
 		<p class="spotlight__status">
 			Type a keyword to search titles, excerpts, and Markdown bodies via Porter-stemmed SQLite
-			FTS5. Selecting a result opens a new Reader window.
+			FTS5. Selecting a result loads it directly into the main window.
 		</p>
 	{/if}
 </div>

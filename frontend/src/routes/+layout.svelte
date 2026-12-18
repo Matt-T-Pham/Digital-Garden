@@ -65,7 +65,9 @@
 	}
 
 	async function handleToggleExperienceMode() {
-		const activePath = wm.focusedWindow?.path;
+		const focused = wm.focusedWindow;
+		const activePath =
+			focused && !focused.path.startsWith('app://') ? focused.path : wm.mainWindow?.path;
 		wm.toggleExperienceMode();
 		try {
 			localStorage.setItem('dg-experience', wm.experienceMode);
@@ -176,8 +178,10 @@
 			{theme}
 			experienceMode={wm.experienceMode}
 			wallpaper={wm.wallpaper}
-			onOpenTimeline={() => void wm.openWindow('/', { title: 'Field Logs Explorer' })}
-			onOpenOnThisDay={() => void wm.openWindow('/on-this-day', { title: 'On This Day' })}
+			onOpenTimeline={() =>
+				void wm.navigateMainWindow('/', { appType: 'timeline', title: 'Field Logs Explorer' })}
+			onOpenOnThisDay={() =>
+				void wm.navigateMainWindow('/on-this-day', { appType: 'on-this-day', title: 'On This Day' })}
 			onOpenSearch={() => void wm.openSpotlight()}
 			onOpenAbout={() => void wm.openAbout()}
 			onToggleTheme={toggleTheme}
@@ -187,7 +191,7 @@
 
 		<DesktopIcons
 			categories={data.taxonomy.categories}
-			onOpenPath={(path, title) => void wm.openWindow(path, { title })}
+			onOpenPath={(path, title) => void wm.navigateMainWindow(path, { title })}
 			onOpenSearch={() => void wm.openSpotlight()}
 			onOpenAbout={() => void wm.openAbout()}
 		/>
@@ -208,19 +212,17 @@
 						<TimelineView
 							data={win.data as unknown as TimelineViewData}
 							inWindow={true}
-							onOpenPost={(slug, title, newWindow) =>
-								void wm.openWindow(`/posts/${encodeURIComponent(slug)}`, {
+							onOpenPost={(slug, title) =>
+								void wm.navigateMainWindow(`/posts/${encodeURIComponent(slug)}`, {
 									appType: 'post',
-									title,
-									replaceWindowId: newWindow ? undefined : win.id
+									title
 								})}
 							onNavigateFilter={(href) =>
-								void wm.openWindow(href, {
-									appType: 'timeline',
-									replaceWindowId: win.id
+								void wm.navigateMainWindow(href, {
+									appType: 'timeline'
 								})}
 							onOpenOnThisDay={() =>
-								void wm.openWindow('/on-this-day', {
+								void wm.navigateMainWindow('/on-this-day', {
 									appType: 'on-this-day',
 									title: 'On This Day'
 								})}
@@ -230,35 +232,37 @@
 							data={win.data as unknown as PostDetailViewData}
 							inWindow={true}
 							onOpenPath={(path, title) =>
-								void wm.openWindow(path, {
-									title,
-									replaceWindowId: win.id
+								void wm.navigateMainWindow(path, {
+									title
 								})}
 						/>
 					{:else if win.appType === 'on-this-day' && win.data}
 						<OnThisDayView
 							data={win.data as unknown as OnThisDayViewData}
-							onOpenPost={(slug, title, newWindow) =>
-								void wm.openWindow(`/posts/${encodeURIComponent(slug)}`, {
+							onOpenPost={(slug, title) =>
+								void wm.navigateMainWindow(`/posts/${encodeURIComponent(slug)}`, {
 									appType: 'post',
-									title,
-									replaceWindowId: newWindow ? undefined : win.id
+									title
 								})}
 							onNavigateMonthDay={(href) =>
-								void wm.openWindow(href, {
-									appType: 'on-this-day',
-									replaceWindowId: win.id
+								void wm.navigateMainWindow(href, {
+									appType: 'on-this-day'
+								})}
+							onOpenTimeline={() =>
+								void wm.navigateMainWindow('/', {
+									appType: 'timeline',
+									title: 'Field Logs Explorer'
 								})}
 						/>
 					{:else if win.appType === 'search'}
 						<SpotlightSearch
-							onOpenPost={(slug, title) =>
-								void wm.openWindow(`/posts/${encodeURIComponent(slug)}`, {
+							onOpenPost={(slug, title) => {
+								wm.closeWindow(win.id);
+								void wm.navigateMainWindow(`/posts/${encodeURIComponent(slug)}`, {
 									appType: 'post',
-									title,
-									replaceWindowId: win.id,
-									centered: true
-								})}
+									title
+								});
+							}}
 						/>
 					{:else if win.appType === 'about'}
 						<AboutView />
@@ -271,7 +275,8 @@
 			windows={wm.windows}
 			focusedId={wm.focusedWindow?.id ?? null}
 			onSelectWindow={(id) => wm.bringToFront(id)}
-			onOpenTimeline={() => void wm.openWindow('/', { title: 'Field Logs Explorer', centered: true })}
+			onOpenTimeline={() =>
+				void wm.navigateMainWindow('/', { appType: 'timeline', title: 'Field Logs Explorer' })}
 			onOpenSearch={() => void wm.openSpotlight()}
 		/>
 	</div>

@@ -1,6 +1,11 @@
 <script lang="ts">
 	import type { Snippet } from 'svelte';
-	import { OS_MENUBAR_HEIGHT, type DesktopWindow, type WindowRect } from './windowManager.svelte.ts';
+	import {
+		OS_MENUBAR_HEIGHT,
+		type DesktopWindow,
+		type WindowRect,
+		type WindowSnapSide
+	} from './windowManager.svelte.ts';
 
 	interface Props {
 		win: DesktopWindow;
@@ -9,7 +14,7 @@
 		onClose: () => void;
 		onMinimize: () => void;
 		onToggleMaximize: () => void;
-		onSnap: (side: 'left' | 'right') => void;
+		onSnap: (side: WindowSnapSide) => void;
 		onUpdateRect: (partial: Partial<WindowRect>) => void;
 		children: Snippet;
 	}
@@ -149,12 +154,21 @@
 		<div class="os-window__dots">
 			<button
 				type="button"
-				class="os-dot os-dot--close"
+				class={['os-dot', 'os-dot--close', win.isMain && win.path === '/' && 'is-disabled']}
 				onclick={onClose}
-				aria-label={`Close ${win.title}`}
-				title="Close"
+				disabled={win.isMain && win.path === '/'}
+				aria-label={win.isMain
+					? win.path === '/'
+						? 'Permanent main window'
+						: 'Return to Field Logs'
+					: `Close ${win.title}`}
+				title={win.isMain
+					? win.path === '/'
+						? 'Permanent main window'
+						: 'Return to Field Logs'
+					: 'Close'}
 			>
-				<span aria-hidden="true">&times;</span>
+				<span aria-hidden="true">{win.isMain && win.path !== '/' ? '←' : '×'}</span>
 			</button>
 			<button
 				type="button"
@@ -190,6 +204,15 @@
 				title="Snap left half"
 			>
 				◧
+			</button>
+			<button
+				type="button"
+				class="os-snap-btn"
+				onclick={() => onSnap('center')}
+				aria-label={`Snap ${win.title} center`}
+				title="Snap center (keep side icons visible)"
+			>
+				▣
 			</button>
 			<button
 				type="button"
@@ -338,8 +361,17 @@
 		color: var(--color-border);
 	}
 
-	.os-dot:hover {
+	.os-dot:hover:not(:disabled) {
 		transform: scale(1.1);
+	}
+
+	.os-dot.is-disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+
+	.os-window__dots:hover .os-dot.is-disabled {
+		color: transparent;
 	}
 
 	.os-dot--close {

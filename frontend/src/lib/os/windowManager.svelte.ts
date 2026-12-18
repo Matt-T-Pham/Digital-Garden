@@ -1,12 +1,14 @@
 /**
  * Global Svelte 5 rune Window Manager for the Cozy-Tech Neo-Skeuomorphic Desktop OS.
- * Manages multi-window focus stacking, cascading Reader windows, smart route-to-window
- * reconciliation, viewport clamping, swappable wallpapers, and OS/Reader graceful degradation.
+ * Maintains a single permanent main content window whose contents switch in-place across
+ * Field Logs, Post Detail, and On This Day views, alongside optional centered utility windows
+ * (Spotlight Search and README.md), viewport clamping, wallpapers, and Reader Mode fallback.
  */
 
 export type ExperienceMode = 'os' | 'reader';
 export type WallpaperId = 'diorama' | 'blueprint' | 'kelp' | 'parchment';
 export type WindowAppType = 'timeline' | 'post' | 'on-this-day' | 'search' | 'about';
+export type WindowSnapSide = 'left' | 'center' | 'right';
 
 export interface WindowRect {
 	x: number;
@@ -22,6 +24,7 @@ export interface ViewportSize {
 
 export interface DesktopWindow {
 	id: string;
+	isMain: boolean;
 	path: string;
 	title: string;
 	appType: WindowAppType;
@@ -44,7 +47,6 @@ export interface OpenWindowOptions {
 	title?: string;
 	appType?: WindowAppType;
 	data?: Record<string, unknown> | null;
-	replaceWindowId?: string;
 	centered?: boolean;
 }
 
@@ -53,7 +55,12 @@ export type RouteDataLoader = (path: string) => Promise<Record<string, unknown> 
 export const OS_MENUBAR_HEIGHT = 38;
 export const OS_DOCK_RESERVE = 64;
 export const OS_DESKTOP_BREAKPOINT = 900;
-export const CASCADE_STEP_PX = 28;
+/** Left/right gutter (14px edge + 92px desktop icon rail + 16px breathing room) kept clear by Snap Center. */
+export const OS_SIDE_ICON_GUTTER = 122;
+
+export function isContentAppType(appType: WindowAppType): boolean {
+	return appType === 'timeline' || appType === 'post' || appType === 'on-this-day';
+}
 
 export const WALLPAPER_OPTIONS: ReadonlyArray<{ id: WallpaperId; label: string }> = [
 	{ id: 'diorama', label: 'Pine Diorama' },
@@ -171,36 +178,6 @@ export function computeCenteredRect(appType: WindowAppType, viewport: ViewportSi
 	);
 }
 
-export function computeCascadeRect(
-	appType: WindowAppType,
-	existingWindows: ReadonlyArray<DesktopWindow>,
-	viewport: ViewportSize
-): WindowRect {
-	const defaults = DEFAULT_WINDOW_DIMENSIONS[appType];
-	const centered = computeCenteredRect(appType, viewport);
-	const visible = existingWindows.filter((w) => !w.minimized);
-	if (visible.length === 0) {
-		return centered;
-	}
-
-	const topMost = [...visible].sort((a, b) => b.zIndex - a.zIndex)[0];
-	const cascadeOffset = ((visible.length % 6) + 1) * CASCADE_STEP_PX;
-	const baseX = topMost.maximized ? centered.x + cascadeOffset : topMost.x + CASCADE_STEP_PX;
-	const baseY = topMost.maximized ? centered.y + cascadeOffset : topMost.y + CASCADE_STEP_PX;
-
-	return clampWindowRect(
-		{
-			x: baseX,
-			y: baseY,
-			width: centered.width,
-			height: centered.height
-		},
-		viewport,
-		defaults.minWidth,
-		defaults.minHeight
-	);
-}
-
 export class DesktopWindowManager {
 	windows = $state<DesktopWindow[]>([]);
 	experienceMode = $state<ExperienceMode>('os');
@@ -233,6 +210,10 @@ export class DesktopWindowManager {
 		return this.isDesktopViewport ? this.experienceMode : 'reader';
 	}
 
+	get mainWindow(): DesktopWindow | null {
+		return this.windows.find((w) => w.isMain) ?? null;
+	}
+
 	get visibleWindows(): DesktopWindow[] {
 		return this.windows.filter((w) => !w.minimized);
 	}
@@ -263,13 +244,16 @@ export class DesktopWindowManager {
 
 	setViewport(width: number, height: number): void {
 		this.viewport = { width, height };
-		this.windows = this.windows.map((win) => {
+		for (const win of this.windows) {
 			if (win.maximized) {
-				return win;
+				continue;
 			}
 			const clamped = clampWindowRect(win, this.viewport, win.minWidth, win.minHeight);
-			return { ...win, ...clamped };
-		});
+			win.x = clamped.x;
+			win.y = clamped.y;
+			win.width = clamped.width;
+			win.height = clamped.height;
+		}
 	}
 
 	setExperienceMode(mode: ExperienceMode): void {
@@ -291,29 +275,33 @@ export class DesktopWindowManager {
 	}
 
 	/**
-	 * Mount the initial SSR route as a single centered window so first paint on `/` opens
-	 * one centered Field Logs Explorer window (or the directly visited post/almanac route).
+	 * Mount the initial SSR route into the single permanent centered main window so first paint
+	 * always establishes one centered Field Logs / Post / Almanac workspace frame.
 	 */
 	hydrateInitialRoute(path: string, data: Record<string, unknown> | null): DesktopWindow {
 		const normalizedPath = normalizeRoutePath(path);
 		const appType = resolveAppTypeFromPath(normalizedPath);
 		const title = deriveTitleFromPath(normalizedPath, appType, data);
-		const defaults = DEFAULT_WINDOW_DIMENSIONS[appType];
-		const rect = computeCenteredRect(appType, this.viewport);
+		const mainDefaults = DEFAULT_WINDOW_DIMENSIONS.timeline;
+		const rect = computeCenteredRect('timeline', this.viewport);
 
-		const existing = this.windows.find((w) => w.path === normalizedPath);
-		if (existing) {
-			existing.data = data;
-			existing.title = title;
-			existing.loading = false;
-			existing.error = null;
-			this.bringToFront(existing.id, false);
+		const existingMain = this.mainWindow;
+		if (existingMain) {
+			existingMain.path = normalizedPath;
+			existingMain.appType = appType;
+			existingMain.data = data;
+			existingMain.title = title;
+			existingMain.loading = false;
+			existingMain.error = null;
+			existingMain.minimized = false;
+			this.bringToFront(existingMain.id, false);
 			this.hydrated = true;
-			return existing;
+			return existingMain;
 		}
 
 		const win: DesktopWindow = {
 			id: `win-${this.idCounter++}`,
+			isMain: true,
 			path: normalizedPath,
 			title,
 			appType,
@@ -321,8 +309,8 @@ export class DesktopWindowManager {
 			loading: false,
 			error: null,
 			...rect,
-			minWidth: defaults.minWidth,
-			minHeight: defaults.minHeight,
+			minWidth: mainDefaults.minWidth,
+			minHeight: mainDefaults.minHeight,
 			zIndex: ++this.nextZ,
 			minimized: false,
 			maximized: false,
@@ -330,18 +318,108 @@ export class DesktopWindowManager {
 		};
 		this.windows = [...this.windows, win];
 		this.hydrated = true;
-		return win;
+		return this.windows[this.windows.length - 1];
+	}
+
+	/**
+	 * Navigate the single permanent main window in-place without ever spawning cascading windows.
+	 * Preserves the main window's current position, dimensions, and maximize state.
+	 */
+	async navigateMainWindow(
+		path: string,
+		options: Omit<OpenWindowOptions, 'centered'> = {}
+	): Promise<DesktopWindow> {
+		const normalizedPath = normalizeRoutePath(path);
+		const appType = options.appType ?? resolveAppTypeFromPath(normalizedPath);
+		const mainDefaults = DEFAULT_WINDOW_DIMENSIONS.timeline;
+		let target = this.mainWindow;
+
+		if (!target) {
+			const rect = computeCenteredRect('timeline', this.viewport);
+			const needsRemoteData =
+				options.data === undefined &&
+				this.loader !== null &&
+				!normalizedPath.startsWith('app://');
+
+			const created: DesktopWindow = {
+				id: `win-${this.idCounter++}`,
+				isMain: true,
+				path: normalizedPath,
+				title: options.title ?? deriveTitleFromPath(normalizedPath, appType, options.data ?? null),
+				appType,
+				data: options.data ?? null,
+				loading: needsRemoteData,
+				error: null,
+				...rect,
+				minWidth: mainDefaults.minWidth,
+				minHeight: mainDefaults.minHeight,
+				zIndex: ++this.nextZ,
+				minimized: false,
+				maximized: false,
+				restoreRect: null
+			};
+			this.windows = [created, ...this.windows];
+			target = this.windows[0];
+			this.syncFocusedRoute(target.path);
+
+			if (needsRemoteData) {
+				await this.populateWindowData(target, normalizedPath, options.title);
+			}
+			return target;
+		}
+
+		// If the permanent main window is already showing this exact route with loaded data, just focus it.
+		if (
+			target.path === normalizedPath &&
+			target.appType === appType &&
+			options.data === undefined &&
+			target.data !== null &&
+			!target.error
+		) {
+			this.bringToFront(target.id);
+			return target;
+		}
+
+		target.path = normalizedPath;
+		target.appType = appType;
+		target.minWidth = mainDefaults.minWidth;
+		target.minHeight = mainDefaults.minHeight;
+		target.minimized = false;
+		target.error = null;
+		this.bringToFront(target.id);
+
+		if (options.data !== undefined) {
+			target.data = options.data;
+			target.loading = false;
+			target.title = options.title ?? deriveTitleFromPath(normalizedPath, appType, options.data);
+		} else if (this.loader && !normalizedPath.startsWith('app://')) {
+			target.data = null;
+			target.title = options.title ?? deriveTitleFromPath(normalizedPath, appType, null);
+			target.loading = true;
+			await this.populateWindowData(target, normalizedPath, options.title);
+		} else {
+			target.loading = false;
+			target.title = options.title ?? deriveTitleFromPath(normalizedPath, appType, target.data);
+		}
+
+		return target;
 	}
 
 	async openWindow(path: string, options: OpenWindowOptions = {}): Promise<DesktopWindow> {
 		const normalizedPath = normalizeRoutePath(path);
 		const appType = options.appType ?? resolveAppTypeFromPath(normalizedPath);
-		const defaults = DEFAULT_WINDOW_DIMENSIONS[appType];
 
-		// 1. Smart Route-to-Window Reconciliation: focus existing window instead of duplicating
-		const existing = this.windows.find(
-			(w) => w.path === normalizedPath && w.id !== options.replaceWindowId
-		);
+		// Content routes (timeline, post, on-this-day) ALWAYS render inside the permanent main window.
+		if (isContentAppType(appType)) {
+			return this.navigateMainWindow(normalizedPath, {
+				appType,
+				title: options.title,
+				data: options.data
+			});
+		}
+
+		// Utility windows (Spotlight Search, README.md): reconcile single centered instance, never cascade.
+		const existing = this.windows.find((w) => w.path === normalizedPath && !w.isMain);
 		if (existing) {
 			existing.minimized = false;
 			if (options.data !== undefined) {
@@ -353,56 +431,17 @@ export class DesktopWindowManager {
 			return existing;
 		}
 
-		// 2. In-place replacement inside the focused window (default for post navigation & filters)
-		if (options.replaceWindowId) {
-			const target = this.windows.find((w) => w.id === options.replaceWindowId);
-			if (target) {
-				target.path = normalizedPath;
-				target.appType = appType;
-				target.minWidth = defaults.minWidth;
-				target.minHeight = defaults.minHeight;
-				target.minimized = false;
-				target.error = null;
-				if (options.centered && !target.maximized) {
-					const centeredRect = computeCenteredRect(appType, this.viewport);
-					target.x = centeredRect.x;
-					target.y = centeredRect.y;
-					target.width = centeredRect.width;
-					target.height = centeredRect.height;
-				}
-				this.bringToFront(target.id);
-				if (options.data !== undefined) {
-					target.data = options.data;
-					target.loading = false;
-					target.title = options.title ?? deriveTitleFromPath(normalizedPath, appType, options.data);
-				} else if (this.loader && !normalizedPath.startsWith('app://')) {
-					target.data = null;
-					target.title = options.title ?? deriveTitleFromPath(normalizedPath, appType, null);
-					target.loading = true;
-					await this.populateWindowData(target, normalizedPath, options.title);
-				}
-				return target;
-			}
-		}
-
-		// 3. Spawn a new cascading window (or centered when requested / first window)
-		const rect =
-			options.centered || this.visibleWindows.length === 0
-				? computeCenteredRect(appType, this.viewport)
-				: computeCascadeRect(appType, this.windows, this.viewport);
-
-		const needsRemoteData =
-			options.data === undefined &&
-			this.loader !== null &&
-			!normalizedPath.startsWith('app://');
+		const defaults = DEFAULT_WINDOW_DIMENSIONS[appType];
+		const rect = computeCenteredRect(appType, this.viewport);
 
 		const win: DesktopWindow = {
 			id: `win-${this.idCounter++}`,
+			isMain: false,
 			path: normalizedPath,
 			title: options.title ?? deriveTitleFromPath(normalizedPath, appType, options.data ?? null),
 			appType,
-			data: options.data ?? null,
-			loading: needsRemoteData,
+			data: options.data ?? {},
+			loading: false,
 			error: null,
 			...rect,
 			minWidth: defaults.minWidth,
@@ -414,12 +453,9 @@ export class DesktopWindowManager {
 		};
 
 		this.windows = [...this.windows, win];
-		this.syncFocusedRoute(win.path);
-
-		if (needsRemoteData) {
-			await this.populateWindowData(win, normalizedPath, options.title);
-		}
-		return win;
+		const live = this.windows[this.windows.length - 1];
+		this.syncFocusedRoute(live.path);
+		return live;
 	}
 
 	private async populateWindowData(
@@ -433,7 +469,7 @@ export class DesktopWindowManager {
 		}
 		try {
 			const loaded = await this.loader(path);
-			// Guard against stale async responses if the window was closed or navigated elsewhere.
+			// Guard against stale async responses if the window navigated elsewhere.
 			const live = this.windows.find((w) => w.id === win.id);
 			if (!live || live.path !== path) {
 				return;
@@ -464,7 +500,8 @@ export class DesktopWindowManager {
 		return this.openWindow('app://about', {
 			appType: 'about',
 			title: 'README.md — Digital Garden',
-			data: {}
+			data: {},
+			centered: true
 		});
 	}
 
@@ -524,7 +561,7 @@ export class DesktopWindowManager {
 		}
 	}
 
-	snapWindow(id: string, side: 'left' | 'right'): void {
+	snapWindow(id: string, side: WindowSnapSide): void {
 		const target = this.windows.find((w) => w.id === id);
 		if (!target) {
 			return;
@@ -532,13 +569,35 @@ export class DesktopWindowManager {
 		this.bringToFront(id, false);
 		const pad = 12;
 		const top = OS_MENUBAR_HEIGHT + pad;
-		const halfWidth = Math.max(target.minWidth, Math.floor((this.viewport.width - pad * 3) / 2));
 		const fullHeight = Math.max(
 			target.minHeight,
 			this.viewport.height - top - OS_DOCK_RESERVE
 		);
 		target.maximized = false;
 		target.restoreRect = null;
+
+		if (side === 'center') {
+			const availableWidth = this.viewport.width - OS_SIDE_ICON_GUTTER * 2;
+			const centerWidth = Math.max(target.minWidth, availableWidth);
+			const clamped = clampWindowRect(
+				{
+					x: Math.round((this.viewport.width - centerWidth) / 2),
+					y: top,
+					width: centerWidth,
+					height: fullHeight
+				},
+				this.viewport,
+				target.minWidth,
+				target.minHeight
+			);
+			target.x = clamped.x;
+			target.y = clamped.y;
+			target.width = clamped.width;
+			target.height = clamped.height;
+			return;
+		}
+
+		const halfWidth = Math.max(target.minWidth, Math.floor((this.viewport.width - pad * 3) / 2));
 		target.x = side === 'left' ? pad : pad * 2 + halfWidth;
 		target.y = top;
 		target.width = halfWidth;
@@ -546,6 +605,20 @@ export class DesktopWindowManager {
 	}
 
 	closeWindow(id: string): void {
+		const target = this.windows.find((w) => w.id === id);
+		if (!target) {
+			return;
+		}
+		// The permanent main window never closes; from a post or sub-view it returns to Field Logs.
+		if (target.isMain) {
+			if (target.path !== '/') {
+				void this.navigateMainWindow('/', {
+					appType: 'timeline',
+					title: 'Field Logs Explorer'
+				});
+			}
+			return;
+		}
 		this.windows = this.windows.filter((w) => w.id !== id);
 		const nextFocus = this.focusedWindow;
 		if (nextFocus) {
