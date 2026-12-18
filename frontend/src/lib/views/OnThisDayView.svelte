@@ -12,11 +12,12 @@
 
 	interface Props {
 		data: OnThisDayViewData;
-		onOpenPost?: (slug: string, title?: string, newWindow?: boolean) => void;
+		onOpenPost?: (slug: string, title?: string) => void;
 		onNavigateMonthDay?: (href: string) => void;
+		onOpenTimeline?: () => void;
 	}
 
-	let { data, onOpenPost, onNavigateMonthDay }: Props = $props();
+	let { data, onOpenPost, onNavigateMonthDay, onOpenTimeline }: Props = $props();
 
 	let monthDayInput = $state('');
 
@@ -39,7 +40,23 @@
 </script>
 
 <section class="otd-header">
-	<p class="otd-header__kicker">HISTORICAL DISCOVERY · INDEXED LOCAL MONTH-DAY</p>
+	<div class="otd-header__top">
+		<p class="otd-header__kicker">HISTORICAL DISCOVERY · INDEXED LOCAL MONTH-DAY</p>
+		{#if onOpenTimeline}
+			<a
+				href="/"
+				class="cozy-btn"
+				onclick={(e) => {
+					if (isPlainClick(e)) {
+						e.preventDefault();
+						onOpenTimeline();
+					}
+				}}
+			>
+				&larr; Field Logs
+			</a>
+		{/if}
+	</div>
 	<h1>On This Day: {humanDate}</h1>
 	<p class="otd-header__subtitle">
 		Entries logged on <code>{data.monthDay}</code> across previous years.
@@ -92,7 +109,7 @@
 				onclick={(e) => {
 					if (onOpenPost && !e.metaKey && !e.ctrlKey && !e.altKey && e.button === 0) {
 						e.preventDefault();
-						onOpenPost(post.slug, post.title, e.shiftKey);
+						onOpenPost(post.slug, post.title);
 					}
 				}}
 			>
@@ -129,8 +146,17 @@
 		margin-bottom: 1.65rem;
 	}
 
+	.otd-header__top {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.5rem 0.75rem;
+		margin-bottom: 0.45rem;
+	}
+
 	.otd-header__kicker {
-		margin: 0 0 0.35rem;
+		margin: 0;
 		font-family: var(--font-mono);
 		font-size: 0.74rem;
 		font-weight: 700;
