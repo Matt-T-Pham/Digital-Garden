@@ -20,12 +20,25 @@ export type Taxonomy = ApiSchemas['TaxonomyOut'];
 export type OnThisDayResponse = ApiSchemas['OnThisDayResponseOut'];
 export type SearchResponse = ApiSchemas['SearchResponseOut'];
 export type ApiErrorPayload = ApiSchemas['ErrorOut'];
+export type StudioPostSummary = ApiSchemas['StudioPostSummaryOut'];
+export type StudioPost = ApiSchemas['StudioPostOut'];
+export type StudioPostList = ApiSchemas['StudioPostListOut'];
+export type StudioPostCreateInput = ApiSchemas['StudioPostCreateIn'];
+export type StudioPostUpdateInput = ApiSchemas['StudioPostUpdateIn'];
+export type StudioCategoryCreateInput = ApiSchemas['StudioCategoryCreateIn'];
+export type StudioTagCreateInput = ApiSchemas['StudioTagCreateIn'];
+export type PresignMediaInput = ApiSchemas['PresignMediaIn'];
+export type PresignMediaResponse = ApiSchemas['PresignMediaOut'];
+export type PostMediaCreateInput = ApiSchemas['PostMediaCreateIn'];
 
 export type ListPostsQuery = NonNullable<ApiOperations['list_posts']['parameters']['query']>;
 export type ListOnThisDayQuery = NonNullable<
 	ApiOperations['list_on_this_day']['parameters']['query']
 >;
 export type SearchPostsQuery = ApiOperations['search_posts']['parameters']['query'];
+export type StudioListPostsQuery = NonNullable<
+	ApiOperations['studio_list_posts']['parameters']['query']
+>;
 
 export class ApiError extends Error {
 	readonly status: number;
@@ -131,7 +144,7 @@ export function createApiClient(options: ApiClientOptions = {}) {
 
 		const response = await fetchImpl(url, {
 			...init,
-			method: 'GET',
+			method: init?.method ?? 'GET',
 			headers
 		});
 
@@ -172,6 +185,14 @@ export function createApiClient(options: ApiClientOptions = {}) {
 
 		searchPosts(query: SearchPostsQuery, init?: RequestInit): Promise<SearchResponse> {
 			return requestJson<SearchResponse>('/api/search/', query, init);
+		},
+
+		studioListPosts(query?: StudioListPostsQuery, init?: RequestInit): Promise<StudioPostList> {
+			return requestJson<StudioPostList>('/api/studio/posts/', query, init);
+		},
+
+		studioGetPost(postId: number, init?: RequestInit): Promise<StudioPost> {
+			return requestJson<StudioPost>(`/api/studio/posts/${postId}/`, undefined, init);
 		}
 	};
 }

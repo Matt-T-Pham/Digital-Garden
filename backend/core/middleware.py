@@ -31,8 +31,10 @@ def normalize_team_issuer(raw_domain: str) -> str:
 
 
 def requires_cf_access(path: str, method: str) -> bool:
-    """Return True if the request targets /admin/* or a mutating /api/* route."""
+    """Return True if the request targets /admin/*, /api/studio/*, or a mutating /api/* route."""
     if path == "/admin" or path.startswith("/admin/"):
+        return True
+    if path == "/api/studio" or path.startswith("/api/studio/"):
         return True
     if path == "/api" or path.startswith("/api/"):
         return method.upper() not in SAFE_HTTP_METHODS
@@ -68,7 +70,7 @@ def verify_cf_access_jwt(token: str, *, team_domain: str, audience: str) -> dict
 
 
 class CloudflareAccessMiddleware:
-    """Enforce Cloudflare Zero Trust JWT verification on /admin/* and mutating /api/* routes."""
+    """Enforce Cloudflare Zero Trust JWT checks on /admin/*, /api/studio/*, and mutating /api/*."""
 
     def __init__(self, get_response: Callable[[HttpRequest], HttpResponseBase]) -> None:
         self.get_response = get_response
@@ -122,6 +124,20 @@ class CloudflareAccessMiddleware:
                 status=403,
             )
 
+        email = str(claims.get("email", "")).strip()
+        allowed_emails = getattr(settings, "CF_ACCESS_ALLOWED_EMAILS", ())
+        if allowed_emails and email.lower() not in allowed_emails:
+            logger.warning(
+                "Rejected Cloudflare Access principal %r not in CF_ACCESS_ALLOWED_EMAILS on %s %s",
+                email,
+                request.method,
+                request.path,
+            )
+            return JsonResponse(
+                {"detail": "Cloudflare Access identity is not authorized for this garden."},
+                status=403,
+            )
+
         request.cf_access_claims = claims  # type: ignore[attr-defined]
-        request.cf_access_email = str(claims.get("email", ""))  # type: ignore[attr-defined]
+        request.cf_access_email = email  # type: ignore[attr-defined]
         return self.get_response(request)

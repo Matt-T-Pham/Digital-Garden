@@ -233,4 +233,9 @@ R2_MAX_UPLOAD_BYTES = int(os.environ.get("R2_MAX_UPLOAD_BYTES", str(20 * 1024 * 
 # Cloudflare Zero Trust (Access) origin verification settings
 CF_ACCESS_TEAM_DOMAIN = os.environ.get("CF_ACCESS_TEAM_DOMAIN", "").rstrip("/")
 CF_ACCESS_AUD = os.environ.get("CF_ACCESS_AUD", "")
+CF_ACCESS_ALLOWED_EMAILS: tuple[str, ...] = tuple(
+    email.strip().lower()
+    for email in os.environ.get("CF_ACCESS_ALLOWED_EMAILS", "").split(",")
+    if email.strip()
+)
 CF_ACCESS_BYPASS_LOCAL = DEBUG and _env_bool("CF_ACCESS_BYPASS_LOCAL", default=False)
