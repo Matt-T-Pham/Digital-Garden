@@ -188,6 +188,8 @@ SQLITE_DB_PATH=/workspace/backend/data/db.sqlite3
 CF_ACCESS_BYPASS_LOCAL=true
 CF_ACCESS_TEAM_DOMAIN=
 CF_ACCESS_AUD=
+# Optional defense-in-depth owner email allowlist (comma-separated) for /admin/* & /api/studio/*
+CF_ACCESS_ALLOWED_EMAILS=
 
 # Cloudflare R2 (required for live snapshot_db R2 uploads & live POST /api/media/presign/)
 R2_ACCOUNT_ID=
@@ -246,8 +248,10 @@ docker compose -f .devcontainer/docker-compose.dev.yml exec backend \
 | **Health Check** | `http://localhost:8000/api/health` | Public liveness probe |
 | **Public Read API** | `http://localhost:8000/api/posts/` | Also `/api/posts/{slug}/`, `/api/taxonomy/`, `/api/on-this-day/`, `/api/search/?q=...` |
 | **Authenticated Media API** | `http://localhost:8000/api/media/presign/` | `POST` only; requires Cloudflare Access (or local bypass) + staff session + CSRF (`POST /api/media/` records `Post_Media`) |
+| **Private Studio API** | `http://localhost:8000/api/studio/posts/` | All methods (including `GET` for drafts) require verified Cloudflare Access JWT (`CF_ACCESS_ALLOWED_EMAILS` optional allowlist) |
 | **Django Admin & R2 Uploader** | `http://localhost:8000/admin/` | Includes `r2_uploader.js` EXIF-scrubbing dropzone on Post add/change forms |
-| **SvelteKit Frontend (Cozy-Tech UI)** | `http://localhost:5173` | Timeline (`/`), post detail (`/posts/[slug]`), `/on-this-day`, `/rss.xml`, `/sitemap.xml` |
+| **SvelteKit Frontend (Cozy-Tech OS)** | `http://localhost:5173` | Permanent main window timeline (`/`), post detail (`/posts/[slug]`), `/on-this-day`, `/rss.xml`, `/sitemap.xml` |
+| **Private Cozy-Tech Studio Writer** | `http://localhost:5173/studio` | Owner-only mobile/desktop editor (Travel/Project templates, live `:::gear-loadout` preview, EXIF-scrubbed R2 photo upload). Protect `/studio*` and `/api/studio*` with Cloudflare Access in production |
 
 Stop the stack (preserving named dependency volumes and `backend/data/db.sqlite3`):
 

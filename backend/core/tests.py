@@ -320,6 +320,9 @@ def test_requires_cf_access_route_matrix() -> None:
     assert requires_cf_access("/admin", "GET") is True
     assert requires_cf_access("/admin/login/", "GET") is True
     assert requires_cf_access("/admin/content/post/add/", "POST") is True
+    assert requires_cf_access("/api/studio", "GET") is True
+    assert requires_cf_access("/api/studio/posts/", "GET") is True
+    assert requires_cf_access("/api/studio/posts/", "POST") is True
     assert requires_cf_access("/api/posts/", "POST") is True
     assert requires_cf_access("/api/posts/1", "PUT") is True
     assert requires_cf_access("/api/posts/1", "PATCH") is True
@@ -550,4 +553,62 @@ def test_cf_access_middleware_fails_closed_on_misconfig_network_error_and_prod_b
             client.get("/admin/login/", headers={"Cf-Access-Jwt-Assertion": token}).status_code
             == 503
         )
+    get_jwk_client.cache_clear()
+
+
+@pytest.mark.django_db
+def test_cf_access_middleware_enforces_allowed_emails_allowlist() -> None:
+    """When CF_ACCESS_ALLOWED_EMAILS is configured, only allowlisted emails pass /api/studio/*."""
+    from unittest.mock import patch
+
+    import jwt
+
+    from core.middleware import get_jwk_client
+
+    get_jwk_client.cache_clear()
+    private_key, jwk_dict = _generate_rsa_jwk_pair(kid="cf-key-email")
+    now = int(time.time())
+
+    def make_token(email: str) -> str:
+        return jwt.encode(
+            {
+                "aud": ["garden-aud-123"],
+                "iss": "https://garden.cloudflareaccess.com",
+                "sub": f"user-{email}",
+                "email": email,
+                "iat": now - 10,
+                "exp": now + 300,
+            },
+            private_key,
+            algorithm="RS256",
+            headers={"kid": "cf-key-email"},
+        )
+
+    owner_token = make_token("matt@example.com")
+    stranger_token = make_token("stranger@example.com")
+
+    with (
+        override_settings(
+            DEBUG=False,
+            SECURE_SSL_REDIRECT=False,
+            CF_ACCESS_TEAM_DOMAIN="garden.cloudflareaccess.com",
+            CF_ACCESS_AUD="garden-aud-123",
+            CF_ACCESS_ALLOWED_EMAILS=("matt@example.com",),
+            CF_ACCESS_BYPASS_LOCAL=False,
+        ),
+        patch("jwt.PyJWKClient.fetch_data", return_value={"keys": [jwk_dict]}),
+    ):
+        client = Client()
+        rejected = client.get(
+            "/api/studio/posts/",
+            headers={"Cf-Access-Jwt-Assertion": stranger_token},
+        )
+        assert rejected.status_code == 403
+
+        allowed = client.get(
+            "/api/studio/posts/",
+            headers={"Cf-Access-Jwt-Assertion": owner_token},
+        )
+        assert allowed.status_code == 200
+        assert allowed.json()["author_email"] == "matt@example.com"
     get_jwk_client.cache_clear()

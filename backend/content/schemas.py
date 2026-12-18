@@ -144,6 +144,85 @@ class TaxonomyOut(Schema):
     tags: list[TagOut]
 
 
+class StudioPostSummaryOut(Schema):
+    """Post summary returned to the private Studio author (including drafts and scheduled logs)."""
+
+    id: int
+    title: str
+    slug: str
+    excerpt: str
+    cover_image_url: str | None = None
+    cover_blurhash: str | None = None
+    category: CategoryOut
+    tags: list[TagOut]
+    is_draft: bool
+    published_at: datetime | None = None
+    published_local_date: date | None = None
+    published_month_day: str | None = None
+    updated_at: datetime
+
+
+class StudioPostOut(StudioPostSummaryOut):
+    """Full Studio post record including raw Markdown body and linked media."""
+
+    content_markdown: str
+    media_items: list[PostMediaOut]
+
+
+class StudioPostListOut(Schema):
+    """Studio post list (published, scheduled, and drafts) with authenticated author email."""
+
+    items: list[StudioPostSummaryOut]
+    author_email: str | None = None
+
+
+class StudioPostCreateIn(Schema):
+    """Payload to create a new draft or published field log from /studio."""
+
+    title: str = Field(..., min_length=1, max_length=200)
+    slug: str | None = Field(default=None, max_length=200)
+    category_id: int = Field(..., gt=0)
+    tag_ids: list[int] = Field(default_factory=list)
+    content_markdown: str = Field(..., min_length=1)
+    excerpt: str | None = Field(default=None, max_length=500)
+    cover_image_url: str | None = Field(default=None, max_length=2000)
+    cover_blurhash: str | None = Field(default=None, max_length=100)
+    is_draft: bool = True
+    published_at: datetime | None = None
+    published_local_date: date | None = None
+
+
+class StudioPostUpdateIn(Schema):
+    """Partial update payload for editing or publishing an existing post from /studio."""
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    slug: str | None = Field(default=None, max_length=200)
+    category_id: int | None = Field(default=None, gt=0)
+    tag_ids: list[int] | None = None
+    content_markdown: str | None = Field(default=None, min_length=1)
+    excerpt: str | None = Field(default=None, max_length=500)
+    cover_image_url: str | None = Field(default=None, max_length=2000)
+    cover_blurhash: str | None = Field(default=None, max_length=100)
+    is_draft: bool | None = None
+    published_at: datetime | None = None
+    published_local_date: date | None = None
+
+
+class StudioCategoryCreateIn(Schema):
+    """Payload to create a new content Category (e.g. Travel, Projects) from /studio."""
+
+    name: str = Field(..., min_length=1, max_length=100)
+    slug: str | None = Field(default=None, max_length=100)
+    icon_key: str = Field(default="folder", min_length=1, max_length=50)
+
+
+class StudioTagCreateIn(Schema):
+    """Payload to create a new Tag (e.g. kilimanjaro, diy) from /studio."""
+
+    name: str = Field(..., min_length=1, max_length=100)
+    slug: str | None = Field(default=None, max_length=100)
+
+
 class ErrorOut(Schema):
     """Standard error payload."""
 
