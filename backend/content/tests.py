@@ -1141,3 +1141,146 @@ def test_seed_demo_data_command_is_idempotent_creates_media_and_supports_clear(
         assert Post.objects.filter(slug__startswith="demo-").count() == 0
         assert PostMedia.objects.filter(r2_object_key__startswith="media/demo/").count() == 0
         assert list(media_dir.glob("*.webp")) == []
+
+
+@pytest.mark.django_db
+def test_studio_api_enforces_zero_trust_and_supports_full_authoring_lifecycle() -> None:
+    """Private /api/studio/* endpoints enforce CF Access, keep drafts isolated, and support CRUD."""
+    from unittest.mock import MagicMock, patch
+
+    from django.test import Client
+
+    client = Client()
+
+    # 1. Without Cloudflare Access (DEBUG=False), even GET /api/studio/posts/ is blocked with 403.
+    with override_settings(
+        DEBUG=False,
+        SECURE_SSL_REDIRECT=False,
+        CF_ACCESS_TEAM_DOMAIN="garden.cloudflareaccess.com",
+        CF_ACCESS_AUD="garden-aud-123",
+        CF_ACCESS_BYPASS_LOCAL=False,
+    ):
+        assert client.get("/api/studio/posts/").status_code == 403
+        assert (
+            client.post(
+                "/api/studio/categories/", data={}, content_type="application/json"
+            ).status_code
+            == 403
+        )
+
+    # 2. With local dev bypass enabled (DEBUG=True + CF_ACCESS_BYPASS_LOCAL=True), full CRUD works.
+    with override_settings(
+        DEBUG=True,
+        SECURE_SSL_REDIRECT=False,
+        CF_ACCESS_BYPASS_LOCAL=True,
+        R2_BUCKET_NAME="garden-media",
+        R2_ENDPOINT_URL="https://acct.r2.cloudflarestorage.com",
+        R2_ACCESS_KEY_ID="r2-key",
+        R2_SECRET_ACCESS_KEY="r2-secret",
+        R2_PUBLIC_BASE_URL="https://media.example.com",
+    ):
+        # Create category and tag directly from /studio
+        cat_res = client.post(
+            "/api/studio/categories/",
+            data={"name": "Travel", "icon_key": "tent"},
+            content_type="application/json",
+        )
+        assert cat_res.status_code == 201
+        category_id = cat_res.json()["id"]
+        assert cat_res.json()["slug"] == "travel"
+
+        tag_res = client.post(
+            "/api/studio/tags/",
+            data={"name": "Kilimanjaro"},
+            content_type="application/json",
+        )
+        assert tag_res.status_code == 201
+        tag_id = tag_res.json()["id"]
+        assert tag_res.json()["slug"] == "kilimanjaro"
+
+        # Create a draft post: visible in /api/studio/posts/ but hidden from public reads.
+        create_res = client.post(
+            "/api/studio/posts/",
+            data={
+                "title": "Lemosho Route Day 1",
+                "category_id": category_id,
+                "tag_ids": [tag_id],
+                "content_markdown": "# Rainforest Trail\n\nPacked the `brynje` mesh base layer.",
+                "is_draft": True,
+                "published_local_date": "2027-01-28",
+            },
+            content_type="application/json",
+        )
+        assert create_res.status_code == 201
+        created = create_res.json()
+        post_id = created["id"]
+        assert created["slug"] == "lemosho-route-day-1"
+        assert created["is_draft"] is True
+        assert created["tags"][0]["slug"] == "kilimanjaro"
+
+        studio_list = client.get("/api/studio/posts/?status=draft")
+        assert studio_list.status_code == 200
+        assert studio_list.json()["author_email"] == "local-dev@localhost"
+        assert any(item["id"] == post_id for item in studio_list.json()["items"])
+
+        # Public feed and FTS5 search must NOT return drafts
+        assert client.get("/api/posts/").json()["items"] == []
+        assert client.get("/api/search/?q=brynje").json()["items"] == []
+
+        # Studio R2 presign + media registration works via CloudflareAccessAuth
+        mock_boto = MagicMock()
+        mock_boto.generate_presigned_url.return_value = "https://r2.signed.example/put"
+        with patch("content.api.boto3.client", return_value=mock_boto):
+            presign = client.post(
+                "/api/studio/media/presign/",
+                data={
+                    "filename": "lemosho-gate.webp",
+                    "content_type": "image/webp",
+                    "content_length": 123456,
+                },
+                content_type="application/json",
+            )
+        assert presign.status_code == 200
+        r2_key = presign.json()["r2_object_key"]
+        media_res = client.post(
+            "/api/studio/media/",
+            data={
+                "post_id": post_id,
+                "r2_object_key": r2_key,
+                "width": 1600,
+                "height": 900,
+                "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+                "alt_text": "Lemosho forest gate",
+            },
+            content_type="application/json",
+        )
+        assert media_res.status_code == 201
+        cover_url = media_res.json()["public_url"]
+
+        # Publish the draft via PATCH (auto-sets published_at and keeps published_local_date)
+        patch_res = client.patch(
+            f"/api/studio/posts/{post_id}/",
+            data={
+                "is_draft": False,
+                "cover_image_url": cover_url,
+                "cover_blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+            },
+            content_type="application/json",
+        )
+        assert patch_res.status_code == 200
+        updated = patch_res.json()
+        assert updated["is_draft"] is False
+        assert updated["published_at"] is not None
+        assert updated["published_month_day"] == "01-28"
+        assert updated["cover_image_url"] == cover_url
+
+        # Now visible on public timeline, FTS5 search, and indexed On This Day
+        assert len(client.get("/api/posts/?category=travel").json()["items"]) == 1
+        assert len(client.get("/api/search/?q=brynje").json()["items"]) == 1
+        assert len(client.get("/api/on-this-day/?month_day=01-28").json()["items"]) == 1
+
+        # Delete entry cleanly from /studio
+        del_res = client.delete(f"/api/studio/posts/{post_id}/")
+        assert del_res.status_code == 204
+        assert client.get(f"/api/studio/posts/{post_id}/").status_code == 404
+        assert client.get("/api/posts/").json()["items"] == []

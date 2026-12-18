@@ -127,10 +127,12 @@
 			}
 		});
 
-		wm.hydrateInitialRoute(
-			`${page.url.pathname}${page.url.search}`,
-			page.data as Record<string, unknown>
-		);
+		if (!page.url.pathname.startsWith('/studio')) {
+			wm.hydrateInitialRoute(
+				`${page.url.pathname}${page.url.search}`,
+				page.data as Record<string, unknown>
+			);
+		}
 
 		const onResize = () => {
 			wm.setViewport(window.innerWidth, window.innerHeight);
@@ -155,6 +157,7 @@
 	});
 
 	const currentPath = $derived(page.url.pathname);
+	const isStudioRoute = $derived(currentPath === '/studio' || currentPath.startsWith('/studio/'));
 	const ssrRoutePath = $derived(`${page.url.pathname}${page.url.search}`);
 	const ssrRouteTitle = $derived(
 		deriveTitleFromPath(
@@ -166,7 +169,9 @@
 	const activeTitle = $derived(wm.focusedWindow?.title ?? ssrRouteTitle);
 </script>
 
-{#if isOsActive}
+{#if isStudioRoute}
+	{@render children()}
+{:else if isOsActive}
 	<!-- Keep active route's <svelte:head> mounted without duplicating body markup -->
 	{@render children()}
 
