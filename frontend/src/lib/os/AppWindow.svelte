@@ -198,7 +198,8 @@
 		<div class="os-window__snap">
 			<button
 				type="button"
-				class="os-snap-btn"
+				class={['os-snap-btn', win.snappedSide === 'left' && 'is-active']}
+				aria-pressed={win.snappedSide === 'left'}
 				onclick={() => onSnap('left')}
 				aria-label={`Snap ${win.title} left`}
 				title="Snap left half"
@@ -207,16 +208,18 @@
 			</button>
 			<button
 				type="button"
-				class="os-snap-btn"
+				class={['os-snap-btn', win.snappedSide === 'center' && 'is-active']}
+				aria-pressed={win.snappedSide === 'center'}
 				onclick={() => onSnap('center')}
 				aria-label={`Snap ${win.title} center`}
-				title="Snap center (keep side icons visible)"
+				title="Snap center (dynamically keeps side icons visible)"
 			>
 				▣
 			</button>
 			<button
 				type="button"
-				class="os-snap-btn"
+				class={['os-snap-btn', win.snappedSide === 'right' && 'is-active']}
+				aria-pressed={win.snappedSide === 'right'}
 				onclick={() => onSnap('right')}
 				aria-label={`Snap ${win.title} right`}
 				title="Snap right half"
@@ -439,6 +442,12 @@
 		color: var(--color-text);
 		border-color: var(--color-border);
 		background-color: var(--color-surface);
+	}
+
+	.os-snap-btn.is-active {
+		color: var(--color-surface);
+		border-color: var(--color-border);
+		background-color: var(--color-accent-secondary);
 	}
 
 	.os-window__body {
