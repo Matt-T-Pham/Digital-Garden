@@ -120,12 +120,38 @@ describe('DesktopWindowManager permanent main window and utility reconciliation'
 
 		wm.snapWindow(win.id, 'left');
 		expect(win.x).toBe(12);
+		expect(win.snappedSide).toBe('left');
+
+		// Snap Center keeps both 122px side icon rails clear and dynamically resizes with viewport
 		wm.snapWindow(win.id, 'center');
+		expect(win.snappedSide).toBe('center');
 		expect(win.x).toBe(OS_SIDE_ICON_GUTTER);
 		expect(win.width).toBe(1280 - OS_SIDE_ICON_GUTTER * 2);
 		expect(win.y).toBe(OS_MENUBAR_HEIGHT + 12);
 		expect(win.height).toBe(820 - (OS_MENUBAR_HEIGHT + 12) - OS_DOCK_RESERVE);
+
+		// Shrinking browser viewport dynamically shrinks Snap Center window so side icons stay visible
+		wm.setViewport(960, 720);
+		expect(win.snappedSide).toBe('center');
+		expect(win.x).toBe(OS_SIDE_ICON_GUTTER);
+		expect(win.width).toBe(960 - OS_SIDE_ICON_GUTTER * 2);
+		expect(win.x + win.width).toBe(960 - OS_SIDE_ICON_GUTTER);
+		expect(win.height).toBe(720 - (OS_MENUBAR_HEIGHT + 12) - OS_DOCK_RESERVE);
+
+		// Expanding browser viewport dynamically expands Snap Center window while keeping side gutters
+		wm.setViewport(1680, 1000);
+		expect(win.x).toBe(OS_SIDE_ICON_GUTTER);
+		expect(win.width).toBe(1680 - OS_SIDE_ICON_GUTTER * 2);
+		expect(win.x + win.width).toBe(1680 - OS_SIDE_ICON_GUTTER);
+
+		// Manual drag/resize releases snappedSide so user placement is preserved
+		wm.updateRect(win.id, { x: 200, width: 700 });
+		expect(win.snappedSide).toBeNull();
+		expect(win.width).toBe(700);
+
+		wm.setViewport(1280, 820);
 		wm.snapWindow(win.id, 'right');
+		expect(win.snappedSide).toBe('right');
 		expect(win.x).toBeGreaterThan(600);
 
 		expect(wm.effectiveMode).toBe('os');
