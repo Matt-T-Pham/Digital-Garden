@@ -8,6 +8,7 @@
 export type ExperienceMode = 'os' | 'reader';
 export type WallpaperId = 'diorama' | 'blueprint' | 'kelp' | 'parchment';
 export type WindowAppType = 'timeline' | 'post' | 'on-this-day' | 'search' | 'about';
+export type WindowSnapSide = 'left' | 'center' | 'right';
 
 export interface WindowRect {
 	x: number;
@@ -54,6 +55,8 @@ export type RouteDataLoader = (path: string) => Promise<Record<string, unknown> 
 export const OS_MENUBAR_HEIGHT = 38;
 export const OS_DOCK_RESERVE = 64;
 export const OS_DESKTOP_BREAKPOINT = 900;
+/** Left/right gutter (14px edge + 92px desktop icon rail + 16px breathing room) kept clear by Snap Center. */
+export const OS_SIDE_ICON_GUTTER = 122;
 
 export function isContentAppType(appType: WindowAppType): boolean {
 	return appType === 'timeline' || appType === 'post' || appType === 'on-this-day';
@@ -558,7 +561,7 @@ export class DesktopWindowManager {
 		}
 	}
 
-	snapWindow(id: string, side: 'left' | 'right'): void {
+	snapWindow(id: string, side: WindowSnapSide): void {
 		const target = this.windows.find((w) => w.id === id);
 		if (!target) {
 			return;
@@ -566,13 +569,35 @@ export class DesktopWindowManager {
 		this.bringToFront(id, false);
 		const pad = 12;
 		const top = OS_MENUBAR_HEIGHT + pad;
-		const halfWidth = Math.max(target.minWidth, Math.floor((this.viewport.width - pad * 3) / 2));
 		const fullHeight = Math.max(
 			target.minHeight,
 			this.viewport.height - top - OS_DOCK_RESERVE
 		);
 		target.maximized = false;
 		target.restoreRect = null;
+
+		if (side === 'center') {
+			const availableWidth = this.viewport.width - OS_SIDE_ICON_GUTTER * 2;
+			const centerWidth = Math.max(target.minWidth, availableWidth);
+			const clamped = clampWindowRect(
+				{
+					x: Math.round((this.viewport.width - centerWidth) / 2),
+					y: top,
+					width: centerWidth,
+					height: fullHeight
+				},
+				this.viewport,
+				target.minWidth,
+				target.minHeight
+			);
+			target.x = clamped.x;
+			target.y = clamped.y;
+			target.width = clamped.width;
+			target.height = clamped.height;
+			return;
+		}
+
+		const halfWidth = Math.max(target.minWidth, Math.floor((this.viewport.width - pad * 3) / 2));
 		target.x = side === 'left' ? pad : pad * 2 + halfWidth;
 		target.y = top;
 		target.width = halfWidth;

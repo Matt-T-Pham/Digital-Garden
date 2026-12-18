@@ -14,7 +14,7 @@
 		<h3>Workspace Controls</h3>
 		<ul>
 			<li><strong>Click any post card or category folder</strong> to update the permanent main window in-place—no cascading windows cluttering the desk.</li>
-			<li><strong>Drag the title bar</strong> to reposition the window; double-click to maximize, or use <code>◧</code> / <code>◨</code> to snap halves.</li>
+			<li><strong>Drag the title bar</strong> to reposition the window; double-click to maximize, or use <code>◧</code> / <code>▣</code> / <code>◨</code> to snap left, center (keeping side icons clickable), or right.</li>
 			<li><strong>Press <code>⌘K</code> / <code>Ctrl+K</code></strong> to open SQLite FTS5 Spotlight search and jump straight to any entry.</li>
 			<li><strong>Toggle Reader Mode</strong> anytime from the top menu bar for a linear single-column reading view (automatic on mobile).</li>
 		</ul>

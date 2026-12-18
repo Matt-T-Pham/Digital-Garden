@@ -9,7 +9,9 @@ import {
 	clampWindowRect,
 	computeCenteredRect,
 	DesktopWindowManager,
-	OS_MENUBAR_HEIGHT
+	OS_DOCK_RESERVE,
+	OS_MENUBAR_HEIGHT,
+	OS_SIDE_ICON_GUTTER
 } from './windowManager.svelte.ts';
 
 describe('DesktopWindowManager permanent main window and utility reconciliation', () => {
@@ -118,6 +120,11 @@ describe('DesktopWindowManager permanent main window and utility reconciliation'
 
 		wm.snapWindow(win.id, 'left');
 		expect(win.x).toBe(12);
+		wm.snapWindow(win.id, 'center');
+		expect(win.x).toBe(OS_SIDE_ICON_GUTTER);
+		expect(win.width).toBe(1280 - OS_SIDE_ICON_GUTTER * 2);
+		expect(win.y).toBe(OS_MENUBAR_HEIGHT + 12);
+		expect(win.height).toBe(820 - (OS_MENUBAR_HEIGHT + 12) - OS_DOCK_RESERVE);
 		wm.snapWindow(win.id, 'right');
 		expect(win.x).toBeGreaterThan(600);
 
@@ -177,6 +184,7 @@ describe('Cozy-Tech OS Chrome SSR and /api/search proxy', () => {
 		expect(renderedWin.body).toContain('Permanent main window');
 		expect(renderedWin.body).toContain('os-dot--minimize');
 		expect(renderedWin.body).toContain('os-dot--maximize');
+		expect(renderedWin.body).toContain('Snap Field Logs Explorer center');
 		expect(renderedWin.body).toContain('Field Logs Explorer');
 		expect(renderedWin.body).toContain('Inside OS window');
 
