@@ -40,6 +40,7 @@ export interface DesktopWindow {
 	zIndex: number;
 	minimized: boolean;
 	maximized: boolean;
+	snappedSide: WindowSnapSide | null;
 	restoreRect: WindowRect | null;
 }
 
@@ -178,6 +179,46 @@ export function computeCenteredRect(appType: WindowAppType, viewport: ViewportSi
 	);
 }
 
+export function computeSnappedRect(
+	side: WindowSnapSide,
+	viewport: ViewportSize,
+	minWidth: number,
+	minHeight: number
+): WindowRect {
+	const pad = 12;
+	const top = OS_MENUBAR_HEIGHT + pad;
+	const fullHeight = Math.max(minHeight, viewport.height - top - OS_DOCK_RESERVE);
+
+	if (side === 'center') {
+		const availableWidth = viewport.width - OS_SIDE_ICON_GUTTER * 2;
+		const centerWidth = Math.max(minWidth, availableWidth);
+		return clampWindowRect(
+			{
+				x: Math.round((viewport.width - centerWidth) / 2),
+				y: top,
+				width: centerWidth,
+				height: fullHeight
+			},
+			viewport,
+			minWidth,
+			minHeight
+		);
+	}
+
+	const halfWidth = Math.max(minWidth, Math.floor((viewport.width - pad * 3) / 2));
+	return clampWindowRect(
+		{
+			x: side === 'left' ? pad : pad * 2 + halfWidth,
+			y: top,
+			width: halfWidth,
+			height: fullHeight
+		},
+		viewport,
+		minWidth,
+		minHeight
+	);
+}
+
 export class DesktopWindowManager {
 	windows = $state<DesktopWindow[]>([]);
 	experienceMode = $state<ExperienceMode>('os');
@@ -248,11 +289,13 @@ export class DesktopWindowManager {
 			if (win.maximized) {
 				continue;
 			}
-			const clamped = clampWindowRect(win, this.viewport, win.minWidth, win.minHeight);
-			win.x = clamped.x;
-			win.y = clamped.y;
-			win.width = clamped.width;
-			win.height = clamped.height;
+			const nextRect = win.snappedSide
+				? computeSnappedRect(win.snappedSide, this.viewport, win.minWidth, win.minHeight)
+				: clampWindowRect(win, this.viewport, win.minWidth, win.minHeight);
+			win.x = nextRect.x;
+			win.y = nextRect.y;
+			win.width = nextRect.width;
+			win.height = nextRect.height;
 		}
 	}
 
@@ -314,6 +357,7 @@ export class DesktopWindowManager {
 			zIndex: ++this.nextZ,
 			minimized: false,
 			maximized: false,
+			snappedSide: null,
 			restoreRect: null
 		};
 		this.windows = [...this.windows, win];
@@ -356,6 +400,7 @@ export class DesktopWindowManager {
 				zIndex: ++this.nextZ,
 				minimized: false,
 				maximized: false,
+				snappedSide: null,
 				restoreRect: null
 			};
 			this.windows = [created, ...this.windows];
@@ -449,6 +494,7 @@ export class DesktopWindowManager {
 			zIndex: ++this.nextZ,
 			minimized: false,
 			maximized: false,
+			snappedSide: null,
 			restoreRect: null
 		};
 
@@ -557,6 +603,7 @@ export class DesktopWindowManager {
 				width: target.width,
 				height: target.height
 			};
+			target.snappedSide = null;
 			target.maximized = true;
 		}
 	}
@@ -567,41 +614,15 @@ export class DesktopWindowManager {
 			return;
 		}
 		this.bringToFront(id, false);
-		const pad = 12;
-		const top = OS_MENUBAR_HEIGHT + pad;
-		const fullHeight = Math.max(
-			target.minHeight,
-			this.viewport.height - top - OS_DOCK_RESERVE
-		);
 		target.maximized = false;
 		target.restoreRect = null;
+		target.snappedSide = side;
 
-		if (side === 'center') {
-			const availableWidth = this.viewport.width - OS_SIDE_ICON_GUTTER * 2;
-			const centerWidth = Math.max(target.minWidth, availableWidth);
-			const clamped = clampWindowRect(
-				{
-					x: Math.round((this.viewport.width - centerWidth) / 2),
-					y: top,
-					width: centerWidth,
-					height: fullHeight
-				},
-				this.viewport,
-				target.minWidth,
-				target.minHeight
-			);
-			target.x = clamped.x;
-			target.y = clamped.y;
-			target.width = clamped.width;
-			target.height = clamped.height;
-			return;
-		}
-
-		const halfWidth = Math.max(target.minWidth, Math.floor((this.viewport.width - pad * 3) / 2));
-		target.x = side === 'left' ? pad : pad * 2 + halfWidth;
-		target.y = top;
-		target.width = halfWidth;
-		target.height = fullHeight;
+		const nextRect = computeSnappedRect(side, this.viewport, target.minWidth, target.minHeight);
+		target.x = nextRect.x;
+		target.y = nextRect.y;
+		target.width = nextRect.width;
+		target.height = nextRect.height;
 	}
 
 	closeWindow(id: string): void {
@@ -631,6 +652,7 @@ export class DesktopWindowManager {
 		if (!target || target.maximized) {
 			return;
 		}
+		target.snappedSide = null;
 		const merged: WindowRect = {
 			x: partial.x ?? target.x,
 			y: partial.y ?? target.y,
