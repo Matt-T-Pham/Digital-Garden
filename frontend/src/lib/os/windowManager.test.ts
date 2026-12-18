@@ -6,14 +6,13 @@ import AppWindow from './AppWindow.svelte';
 import MenuBar from './MenuBar.svelte';
 import Wallpaper from './Wallpaper.svelte';
 import {
-	CASCADE_STEP_PX,
 	clampWindowRect,
 	computeCenteredRect,
 	DesktopWindowManager,
 	OS_MENUBAR_HEIGHT
 } from './windowManager.svelte.ts';
 
-describe('DesktopWindowManager geometry and window reconciliation', () => {
+describe('DesktopWindowManager permanent main window and utility reconciliation', () => {
 	it('clamps windows below the menu bar and inside the viewport', () => {
 		const clamped = clampWindowRect(
 			{ x: -200, y: 0, width: 700, height: 500 },
@@ -23,10 +22,11 @@ describe('DesktopWindowManager geometry and window reconciliation', () => {
 		expect(clamped.y).toBe(OS_MENUBAR_HEIGHT + 10);
 	});
 
-	it('replaces the centered focused window in-place on post click, supports Shift+Click cascade, and reconciles open paths', async () => {
+	it('maintains one permanent centered main window across post clicks, categories, On This Day, and openWindow calls without ever cascading', async () => {
 		const syncedRoutes: string[] = [];
 		const loader = vi.fn(async (path: string) => ({
-			post: { title: `Loaded ${path}` }
+			post: { title: `Loaded ${path}` },
+			posts: []
 		}));
 
 		const wm = new DesktopWindowManager({
@@ -35,65 +35,76 @@ describe('DesktopWindowManager geometry and window reconciliation', () => {
 			initialViewport: { width: 1440, height: 900 }
 		});
 
-		// 1. Single centered Explorer window on `/`
+		// 1. Single centered permanent main window on `/`
 		const mainWin = wm.hydrateInitialRoute('/', { posts: [] });
 		const expectedCentered = computeCenteredRect('timeline', { width: 1440, height: 900 });
 		expect(wm.windows).toHaveLength(1);
+		expect(mainWin.isMain).toBe(true);
+		expect(wm.mainWindow?.id).toBe(mainWin.id);
 		expect(mainWin.appType).toBe('timeline');
 		expect(mainWin.x).toBe(expectedCentered.x);
 		expect(mainWin.y).toBe(expectedCentered.y);
 
-		// 2. Normal post click replaces the focused window in-place in the center
-		const replaced = await wm.openWindow('/posts/kelp-drift', {
+		// 2. Clicking a post card updates the permanent main window in-place (zero new windows)
+		const firstPost = await wm.navigateMainWindow('/posts/kelp-drift', {
 			appType: 'post',
-			title: 'Kelp Drift',
-			replaceWindowId: mainWin.id
+			title: 'Kelp Drift'
 		});
 		expect(wm.windows).toHaveLength(1);
-		expect(replaced.id).toBe(mainWin.id);
-		expect(replaced.appType).toBe('post');
-		expect(replaced.path).toBe('/posts/kelp-drift');
-		expect(replaced.x).toBe(expectedCentered.x);
-		expect(replaced.y).toBe(expectedCentered.y);
+		expect(firstPost.id).toBe(mainWin.id);
+		expect(firstPost.appType).toBe('post');
+		expect(firstPost.path).toBe('/posts/kelp-drift');
+		expect(firstPost.x).toBe(expectedCentered.x);
+		expect(firstPost.y).toBe(expectedCentered.y);
 		expect(loader).toHaveBeenCalledWith('/posts/kelp-drift');
 		expect(syncedRoutes.at(-1)).toBe('/posts/kelp-drift');
 
-		// 3. Shift+Click (no replaceWindowId) spawns a new cascading Reader window
-		const cascaded = await wm.openWindow('/posts/rav4-camp', {
+		// 3. Even calling openWindow() directly for another post or category reuses the permanent main window
+		const secondPost = await wm.openWindow('/posts/rav4-camp', {
 			appType: 'post',
 			title: 'RAV4 Camp'
 		});
-		expect(wm.windows).toHaveLength(2);
-		expect(cascaded.x).toBe(mainWin.x + CASCADE_STEP_PX);
-		expect(cascaded.y).toBe(mainWin.y + CASCADE_STEP_PX);
-		expect(cascaded.zIndex).toBeGreaterThan(mainWin.zIndex);
+		expect(wm.windows).toHaveLength(1);
+		expect(secondPost.id).toBe(mainWin.id);
+		expect(secondPost.path).toBe('/posts/rav4-camp');
+		expect(secondPost.x).toBe(expectedCentered.x);
+		expect(secondPost.y).toBe(expectedCentered.y);
 
-		// 4. Re-opening an already open post path reconciles instead of duplicating
-		wm.minimizeWindow(cascaded.id);
-		expect(wm.minimizedWindows).toHaveLength(1);
-
-		const reconciled = await wm.openWindow('/posts/rav4-camp/', {
-			replaceWindowId: mainWin.id
+		// 4. Switching to On This Day or a category folder updates the same permanent main window
+		await wm.navigateMainWindow('/on-this-day', {
+			appType: 'on-this-day',
+			title: 'On This Day'
 		});
-		expect(wm.windows).toHaveLength(2);
-		expect(reconciled.id).toBe(cascaded.id);
-		expect(reconciled.minimized).toBe(false);
-		expect(wm.focusedWindow?.id).toBe(cascaded.id);
+		expect(wm.windows).toHaveLength(1);
+		expect(mainWin.appType).toBe('on-this-day');
+		expect(mainWin.path).toBe('/on-this-day');
 
-		// 5. Navigating back to Field Logs replaces in-place without opening a 3rd window
-		await wm.openWindow('/?category=scuba', {
+		await wm.navigateMainWindow('/?category=scuba', {
 			appType: 'timeline',
-			replaceWindowId: mainWin.id,
 			data: { activeCategory: 'scuba', posts: [] }
 		});
-		expect(wm.windows).toHaveLength(2);
+		expect(wm.windows).toHaveLength(1);
 		expect(mainWin.path).toBe('/?category=scuba');
 		expect(mainWin.appType).toBe('timeline');
 		expect(mainWin.title).toBe('Field Logs — scuba');
+
+		// 5. Spotlight opens as a single centered utility window, closes cleanly, and never duplicates
+		const spotlight = await wm.openSpotlight();
+		expect(wm.windows).toHaveLength(2);
+		expect(spotlight.isMain).toBe(false);
+		const spotlightAgain = await wm.openSpotlight();
+		expect(wm.windows).toHaveLength(2);
+		expect(spotlightAgain.id).toBe(spotlight.id);
+
+		wm.closeWindow(spotlight.id);
+		expect(wm.windows).toHaveLength(1);
+		expect(wm.focusedWindow?.id).toBe(mainWin.id);
 	});
 
-	it('supports maximize/restore, left/right snapping, close, wallpaper cycling, and responsive Reader Mode fallback', async () => {
+	it('keeps the permanent main window open on close (returning to Field Logs from subviews) while supporting maximize, snap, wallpaper, and Reader Mode', async () => {
+		const loader = vi.fn(async () => ({ posts: [] }));
 		const wm = new DesktopWindowManager({
+			loader,
 			initialViewport: { width: 1280, height: 820 }
 		});
 		const win = wm.hydrateInitialRoute('/', { posts: [] });
@@ -123,13 +134,26 @@ describe('DesktopWindowManager geometry and window reconciliation', () => {
 		wm.cycleWallpaper();
 		expect(wm.wallpaper).not.toBe(initialWallpaper);
 
+		// Closing the permanent main window on `/` keeps it permanently mounted
 		wm.closeWindow(win.id);
-		expect(wm.windows).toHaveLength(0);
+		expect(wm.windows).toHaveLength(1);
+		expect(win.path).toBe('/');
+
+		// Closing the permanent main window from a post returns it to `/` without removing it
+		await wm.navigateMainWindow('/posts/kelp-drift', {
+			appType: 'post',
+			data: { post: { title: 'Kelp Drift' } }
+		});
+		expect(win.path).toBe('/posts/kelp-drift');
+		wm.closeWindow(win.id);
+		expect(wm.windows).toHaveLength(1);
+		expect(win.path).toBe('/');
+		expect(win.appType).toBe('timeline');
 	});
 });
 
 describe('Cozy-Tech OS Chrome SSR and /api/search proxy', () => {
-	it('SSR-renders AppWindow with Hygge/Gothic rounded macOS-style dots, Wallpaper SVG, and MenuBar', () => {
+	it('SSR-renders AppWindow with Hygge/Gothic rounded macOS-style dots, permanent main window close semantics, Wallpaper SVG, and MenuBar', () => {
 		const wm = new DesktopWindowManager({ initialViewport: { width: 1280, height: 820 } });
 		const win = wm.hydrateInitialRoute('/', { posts: [] });
 		const bodySnippet = createRawSnippet(() => ({
@@ -150,6 +174,7 @@ describe('Cozy-Tech OS Chrome SSR and /api/search proxy', () => {
 			}
 		});
 		expect(renderedWin.body).toContain('os-dot--close');
+		expect(renderedWin.body).toContain('Permanent main window');
 		expect(renderedWin.body).toContain('os-dot--minimize');
 		expect(renderedWin.body).toContain('os-dot--maximize');
 		expect(renderedWin.body).toContain('Field Logs Explorer');

@@ -149,12 +149,21 @@
 		<div class="os-window__dots">
 			<button
 				type="button"
-				class="os-dot os-dot--close"
+				class={['os-dot', 'os-dot--close', win.isMain && win.path === '/' && 'is-disabled']}
 				onclick={onClose}
-				aria-label={`Close ${win.title}`}
-				title="Close"
+				disabled={win.isMain && win.path === '/'}
+				aria-label={win.isMain
+					? win.path === '/'
+						? 'Permanent main window'
+						: 'Return to Field Logs'
+					: `Close ${win.title}`}
+				title={win.isMain
+					? win.path === '/'
+						? 'Permanent main window'
+						: 'Return to Field Logs'
+					: 'Close'}
 			>
-				<span aria-hidden="true">&times;</span>
+				<span aria-hidden="true">{win.isMain && win.path !== '/' ? '←' : '×'}</span>
 			</button>
 			<button
 				type="button"
@@ -338,8 +347,17 @@
 		color: var(--color-border);
 	}
 
-	.os-dot:hover {
+	.os-dot:hover:not(:disabled) {
 		transform: scale(1.1);
+	}
+
+	.os-dot.is-disabled {
+		opacity: 0.45;
+		cursor: default;
+	}
+
+	.os-window__dots:hover .os-dot.is-disabled {
+		color: transparent;
 	}
 
 	.os-dot--close {

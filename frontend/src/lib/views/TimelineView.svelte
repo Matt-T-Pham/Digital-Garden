@@ -18,7 +18,7 @@
 	interface Props {
 		data: TimelineViewData;
 		inWindow?: boolean;
-		onOpenPost?: (slug: string, title?: string, newWindow?: boolean) => void;
+		onOpenPost?: (slug: string, title?: string) => void;
 		onNavigateFilter?: (href: string) => void;
 		onOpenOnThisDay?: () => void;
 	}
@@ -254,7 +254,7 @@
 													e.button === 0
 												) {
 													e.preventDefault();
-													onOpenPost(post.slug, post.title, e.shiftKey);
+													onOpenPost(post.slug, post.title);
 												}
 											}}
 										>
