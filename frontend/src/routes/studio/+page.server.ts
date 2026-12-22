@@ -2,7 +2,14 @@ import { ApiError, createApiClient, type StudioPostSummary, type Taxonomy } from
 import { extractCfAccessJwt } from '#lib/studio/proxy.ts';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ fetch, platform, request, cookies, setHeaders }) => {
+export const load: PageServerLoad = async ({
+	fetch,
+	parent,
+	platform,
+	request,
+	cookies,
+	setHeaders
+}) => {
 	setHeaders({
 		'Cache-Control': 'private, no-store, max-age=0'
 	});
@@ -27,13 +34,13 @@ export const load: PageServerLoad = async ({ fetch, platform, request, cookies, 
 	let apiError: string | null = null;
 
 	try {
-		const [studioResponse, taxonomyResponse] = await Promise.all([
+		const [studioResponse, parentData] = await Promise.all([
 			api.studioListPosts({ status: 'all' }),
-			api.listTaxonomy()
+			parent()
 		]);
 		posts = studioResponse.items;
 		authorEmail = studioResponse.author_email ?? null;
-		taxonomy = taxonomyResponse;
+		taxonomy = parentData.taxonomy;
 	} catch (err) {
 		if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
 			accessDenied = true;

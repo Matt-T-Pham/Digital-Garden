@@ -1,13 +1,15 @@
+snapshot:
+  retention: 168h
+
 dbs:
-  - path: /app/data/db.sqlite3
-    replicas:
-      - type: s3
-        bucket: ${LITESTREAM_R2_BUCKET}
-        path: litestream/db.sqlite3
-        endpoint: ${LITESTREAM_R2_ENDPOINT}
-        region: auto
-        access-key-id: ${LITESTREAM_ACCESS_KEY_ID}
-        secret-access-key: ${LITESTREAM_SECRET_ACCESS_KEY}
-        force-path-style: true
-        sync-interval: 1s
-        retention: 168h
+  - path: ${SQLITE_DB_PATH:-/app/data/db.sqlite3}
+    replica:
+      type: s3
+      bucket: ${LITESTREAM_R2_BUCKET}
+      path: litestream/db.sqlite3
+      endpoint: ${LITESTREAM_R2_ENDPOINT}
+      region: auto
+      access-key-id: ${LITESTREAM_ACCESS_KEY_ID}
+      secret-access-key: ${LITESTREAM_SECRET_ACCESS_KEY}
+      force-path-style: true
+      sync-interval: 1s

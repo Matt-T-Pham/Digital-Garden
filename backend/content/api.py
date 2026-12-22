@@ -23,7 +23,7 @@ from ninja import Query, Router, Status
 from ninja.errors import HttpError
 from ninja.security import APIKeyHeader, SessionAuth
 
-from content.models import Category, Post, PostMedia, PostTag, Tag
+from content.models import Category, Post, PostMedia, PostTag, Tag, link_unattached_post_media
 from content.schemas import (
     CategoryOut,
     ErrorOut,
@@ -81,6 +81,9 @@ class CloudflareAccessAuth(APIKeyHeader):
     def authenticate(self, request: HttpRequest, key: str | None) -> Any | None:
         if getattr(request, "cf_access_claims", None) is None:
             return None
+        if (request.method or "GET").upper() not in {"GET", "HEAD", "OPTIONS"}:
+            if request.headers.get("X-Digital-Garden-Studio") != "1":
+                return None
         return getattr(request, "cf_access_email", None) or "cf-access-owner"
 
 
@@ -542,6 +545,7 @@ def studio_create_post(
                 published_local_date=published_local_date,
             )
             _sync_post_tags(post, payload.tag_ids)
+            link_unattached_post_media(post)
     except IntegrityError as exc:
         raise HttpError(
             409, "Could not create post due to a uniqueness or date constraint."
@@ -628,6 +632,7 @@ def studio_update_post(
             post.save()
             if "tag_ids" in fields_set and payload.tag_ids is not None:
                 _sync_post_tags(post, payload.tag_ids)
+            link_unattached_post_media(post)
     except IntegrityError as exc:
         raise HttpError(
             409, "Could not update post due to a uniqueness or date constraint."
@@ -665,7 +670,7 @@ def studio_create_category(
     name = payload.name.strip()
     if not name:
         raise HttpError(400, "Category name cannot be blank.")
-    slug = slugify((payload.slug or name).strip())[:100]
+    slug = slugify((payload.slug or name).strip())[:50]
     if not slug:
         raise HttpError(400, "Category slug must contain URL-safe letters or numbers.")
     icon_key = payload.icon_key.strip() or "folder"
@@ -692,7 +697,7 @@ def studio_create_tag(
     name = payload.name.strip()
     if not name:
         raise HttpError(400, "Tag name cannot be blank.")
-    slug = slugify((payload.slug or name).strip())[:100]
+    slug = slugify((payload.slug or name).strip())[:50]
     if not slug:
         raise HttpError(400, "Tag slug must contain URL-safe letters or numbers.")
     try:

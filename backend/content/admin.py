@@ -204,17 +204,9 @@ class PostAdmin(admin.ModelAdmin):
         change: bool,
     ) -> None:
         super().save_model(request, obj, form, change)
-        unlinked_ids = [
-            media.id
-            for media in PostMedia.objects.filter(post__isnull=True).only("id", "public_url")
-            if media.public_url
-            and (
-                media.public_url == obj.cover_image_url
-                or media.public_url in (obj.content_markdown or "")
-            )
-        ]
-        if unlinked_ids:
-            PostMedia.objects.filter(id__in=unlinked_ids, post__isnull=True).update(post=obj)
+        from content.models import link_unattached_post_media
+
+        link_unattached_post_media(obj)
 
 
 @admin.register(PostMedia)

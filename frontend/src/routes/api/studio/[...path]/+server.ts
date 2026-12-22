@@ -2,8 +2,12 @@ import { json, type RequestHandler } from '@sveltejs/kit';
 import { buildApiUrl, resolveApiBaseUrl } from '#lib/api/client.ts';
 import {
 	extractCfAccessJwt,
+	MAX_STUDIO_BODY_BYTES,
 	normalizeStudioSubpath,
-	PRIVATE_NO_STORE_HEADERS
+	PRIVATE_NO_STORE_HEADERS,
+	STUDIO_CSRF_HEADER,
+	STUDIO_CSRF_VALUE,
+	validateStudioMutationRequest
 } from '#lib/studio/proxy.ts';
 
 async function proxyStudioRequest(
@@ -16,6 +20,16 @@ async function proxyStudioRequest(
 			{ detail: 'Unsupported Studio endpoint.' },
 			{ status: 404, headers: PRIVATE_NO_STORE_HEADERS }
 		);
+	}
+
+	if (method !== 'GET') {
+		const check = validateStudioMutationRequest(event.request, event.url.origin);
+		if (!check.ok) {
+			return json(
+				{ detail: check.detail },
+				{ status: check.status, headers: PRIVATE_NO_STORE_HEADERS }
+			);
+		}
 	}
 
 	const baseUrl = resolveApiBaseUrl({ platformEnv: event.platform?.env });
@@ -34,11 +48,20 @@ async function proxyStudioRequest(
 	if (cfJwt) {
 		forwardHeaders.set('Cf-Access-Jwt-Assertion', cfJwt);
 	}
+	if (method !== 'GET') {
+		forwardHeaders.set(STUDIO_CSRF_HEADER, STUDIO_CSRF_VALUE);
+	}
 
 	let body: string | undefined;
 	if (method === 'POST' || method === 'PATCH') {
 		forwardHeaders.set('Content-Type', 'application/json');
 		body = await event.request.text();
+		if (new TextEncoder().encode(body).byteLength > MAX_STUDIO_BODY_BYTES) {
+			return json(
+				{ detail: 'Studio request payload exceeds the 1 MiB limit.' },
+				{ status: 413, headers: PRIVATE_NO_STORE_HEADERS }
+			);
+		}
 	}
 
 	try {

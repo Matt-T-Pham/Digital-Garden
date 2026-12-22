@@ -156,9 +156,13 @@ def test_snapshot_db_rejects_in_memory_database() -> None:
 
 
 def test_litestream_config_and_entrypoint_invariants() -> None:
-    """Litestream config and entrypoint enforce /app/data replication and restore semantics."""
+    """Litestream config and entrypoint enforce v0.5 R2 replication and restore semantics."""
     litestream_yml = (settings.BASE_DIR / "litestream.yml").read_text(encoding="utf-8")
-    assert "/app/data/db.sqlite3" in litestream_yml
+    assert "snapshot:" in litestream_yml
+    assert "retention: 168h" in litestream_yml
+    assert "\n  - path: ${SQLITE_DB_PATH:-/app/data/db.sqlite3}" in litestream_yml
+    assert "\n    replica:\n" in litestream_yml
+    assert "replicas:" not in litestream_yml
     assert "region: auto" in litestream_yml
     assert "force-path-style: true" in litestream_yml
 
@@ -1179,11 +1183,44 @@ def test_studio_api_enforces_zero_trust_and_supports_full_authoring_lifecycle() 
         R2_SECRET_ACCESS_KEY="r2-secret",
         R2_PUBLIC_BASE_URL="https://media.example.com",
     ):
+        studio_headers = {"X-Digital-Garden-Studio": "1"}
+
+        # Mutating /api/studio/* calls without anti-CSRF header fail with 401.
+        assert (
+            client.post(
+                "/api/studio/categories/",
+                data={"name": "Blocked", "icon_key": "tent"},
+                content_type="application/json",
+            ).status_code
+            == 401
+        )
+
+        # Category/tag names exceeding model max_length=50 are rejected with 422.
+        assert (
+            client.post(
+                "/api/studio/categories/",
+                data={"name": "A" * 51, "icon_key": "tent"},
+                content_type="application/json",
+                headers=studio_headers,
+            ).status_code
+            == 422
+        )
+        assert (
+            client.post(
+                "/api/studio/tags/",
+                data={"name": "B" * 51},
+                content_type="application/json",
+                headers=studio_headers,
+            ).status_code
+            == 422
+        )
+
         # Create category and tag directly from /studio
         cat_res = client.post(
             "/api/studio/categories/",
             data={"name": "Travel", "icon_key": "tent"},
             content_type="application/json",
+            headers=studio_headers,
         )
         assert cat_res.status_code == 201
         category_id = cat_res.json()["id"]
@@ -1193,10 +1230,59 @@ def test_studio_api_enforces_zero_trust_and_supports_full_authoring_lifecycle() 
             "/api/studio/tags/",
             data={"name": "Kilimanjaro"},
             content_type="application/json",
+            headers=studio_headers,
         )
         assert tag_res.status_code == 201
         tag_id = tag_res.json()["id"]
         assert tag_res.json()["slug"] == "kilimanjaro"
+
+        # Unsafe cover_image_url schemes (javascript:, data:) are rejected with 422.
+        assert (
+            client.post(
+                "/api/studio/posts/",
+                data={
+                    "title": "Bad Cover",
+                    "category_id": category_id,
+                    "content_markdown": "Test.",
+                    "cover_image_url": "javascript:alert(1)",
+                    "is_draft": True,
+                },
+                content_type="application/json",
+                headers=studio_headers,
+            ).status_code
+            == 422
+        )
+
+        # Upload an unattached PostMedia before creating the post; Studio must link it on save.
+        mock_boto_draft = MagicMock()
+        mock_boto_draft.generate_presigned_url.return_value = "https://r2.signed.example/put-draft"
+        with patch("content.api.boto3.client", return_value=mock_boto_draft):
+            draft_presign = client.post(
+                "/api/studio/media/presign/",
+                data={
+                    "filename": "draft-inline.webp",
+                    "content_type": "image/webp",
+                    "content_length": 4096,
+                },
+                content_type="application/json",
+                headers=studio_headers,
+            )
+        assert draft_presign.status_code == 200
+        draft_media = client.post(
+            "/api/studio/media/",
+            data={
+                "post_id": None,
+                "r2_object_key": draft_presign.json()["r2_object_key"],
+                "width": 1200,
+                "height": 800,
+                "blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
+                "alt_text": "Draft inline photo",
+            },
+            content_type="application/json",
+            headers=studio_headers,
+        )
+        assert draft_media.status_code == 201
+        draft_media_url = draft_media.json()["public_url"]
 
         # Create a draft post: visible in /api/studio/posts/ but hidden from public reads.
         create_res = client.post(
@@ -1205,11 +1291,15 @@ def test_studio_api_enforces_zero_trust_and_supports_full_authoring_lifecycle() 
                 "title": "Lemosho Route Day 1",
                 "category_id": category_id,
                 "tag_ids": [tag_id],
-                "content_markdown": "# Rainforest Trail\n\nPacked the `brynje` mesh base layer.",
+                "content_markdown": (
+                    f"# Rainforest Trail\n\nPacked the `brynje` mesh base layer.\n\n"
+                    f"![Trail]({draft_media_url})"
+                ),
                 "is_draft": True,
                 "published_local_date": "2027-01-28",
             },
             content_type="application/json",
+            headers=studio_headers,
         )
         assert create_res.status_code == 201
         created = create_res.json()
@@ -1217,6 +1307,7 @@ def test_studio_api_enforces_zero_trust_and_supports_full_authoring_lifecycle() 
         assert created["slug"] == "lemosho-route-day-1"
         assert created["is_draft"] is True
         assert created["tags"][0]["slug"] == "kilimanjaro"
+        assert any(m["public_url"] == draft_media_url for m in created["media_items"])
 
         studio_list = client.get("/api/studio/posts/?status=draft")
         assert studio_list.status_code == 200
@@ -1239,6 +1330,7 @@ def test_studio_api_enforces_zero_trust_and_supports_full_authoring_lifecycle() 
                     "content_length": 123456,
                 },
                 content_type="application/json",
+                headers=studio_headers,
             )
         assert presign.status_code == 200
         r2_key = presign.json()["r2_object_key"]
@@ -1253,6 +1345,7 @@ def test_studio_api_enforces_zero_trust_and_supports_full_authoring_lifecycle() 
                 "alt_text": "Lemosho forest gate",
             },
             content_type="application/json",
+            headers=studio_headers,
         )
         assert media_res.status_code == 201
         cover_url = media_res.json()["public_url"]
@@ -1266,6 +1359,7 @@ def test_studio_api_enforces_zero_trust_and_supports_full_authoring_lifecycle() 
                 "cover_blurhash": "LEHV6nWB2yk8pyo0adR*.7kCMdnj",
             },
             content_type="application/json",
+            headers=studio_headers,
         )
         assert patch_res.status_code == 200
         updated = patch_res.json()
@@ -1280,7 +1374,7 @@ def test_studio_api_enforces_zero_trust_and_supports_full_authoring_lifecycle() 
         assert len(client.get("/api/on-this-day/?month_day=01-28").json()["items"]) == 1
 
         # Delete entry cleanly from /studio
-        del_res = client.delete(f"/api/studio/posts/{post_id}/")
+        del_res = client.delete(f"/api/studio/posts/{post_id}/", headers=studio_headers)
         assert del_res.status_code == 204
         assert client.get(f"/api/studio/posts/{post_id}/").status_code == 404
         assert client.get("/api/posts/").json()["items"] == []

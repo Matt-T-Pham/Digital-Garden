@@ -191,6 +191,43 @@ async function getDomPurify(): Promise<DomPurifyLike | null> {
 	return domPurifyPromise;
 }
 
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+	amp: '&',
+	lt: '<',
+	gt: '>',
+	quot: '"',
+	apos: "'"
+};
+
+function decodeHtmlEntities(value: string): string {
+	return value.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos);/gi, (match, entity: string) => {
+		const lower = entity.toLowerCase();
+		if (lower in NAMED_HTML_ENTITIES) {
+			return NAMED_HTML_ENTITIES[lower];
+		}
+		if (lower.startsWith('#x')) {
+			const code = Number.parseInt(lower.slice(2), 16);
+			return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+		}
+		if (lower.startsWith('#')) {
+			const code = Number.parseInt(lower.slice(1), 10);
+			return Number.isFinite(code) && code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+		}
+		return match;
+	});
+}
+
+function sanitizeSafeId(raw: string): string | null {
+	const cleaned = raw
+		.trim()
+		.replace(/[^a-zA-Z0-9_-]+/g, '-')
+		.replace(/^-+|-+$/g, '');
+	if (!cleaned) {
+		return null;
+	}
+	return cleaned.startsWith('user-content-') ? cleaned : `user-content-${cleaned}`;
+}
+
 function sanitizeHastProperties(properties: Record<string, unknown> | undefined): Record<string, unknown> {
 	if (!properties) {
 		return {};
@@ -199,6 +236,13 @@ function sanitizeHastProperties(properties: Record<string, unknown> | undefined)
 	for (const [rawKey, value] of Object.entries(properties)) {
 		const attrName = rawKey === 'className' ? 'class' : rawKey.toLowerCase();
 		if (!STRICT_ALLOWED_ATTR_SET.has(attrName)) {
+			continue;
+		}
+		if (attrName === 'id') {
+			const safeId = sanitizeSafeId(String(value ?? ''));
+			if (safeId) {
+				clean[rawKey] = safeId;
+			}
 			continue;
 		}
 		if (attrName === 'href' || attrName === 'src') {
@@ -251,48 +295,182 @@ function rehypeStrictSanitize() {
 	};
 }
 
+function findTagEnd(input: string, startIndex: number): number {
+	let quote: '"' | "'" | null = null;
+	for (let i = startIndex + 1; i < input.length; i += 1) {
+		const ch = input[i];
+		if (quote) {
+			if (ch === quote) {
+				quote = null;
+			}
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			quote = ch;
+		} else if (ch === '>') {
+			return i;
+		}
+	}
+	return -1;
+}
+
+function sanitizeTagAttributes(rawAttrs: string): string {
+	const safeAttrs: string[] = [];
+	const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+	let match: RegExpExecArray | null;
+	while ((match = attrRe.exec(rawAttrs)) !== null) {
+		const attrName = match[1].toLowerCase();
+		if (!STRICT_ALLOWED_ATTR_SET.has(attrName)) {
+			continue;
+		}
+		const decodedVal = decodeHtmlEntities(match[2] ?? match[3] ?? match[4] ?? '');
+		if (attrName === 'id') {
+			const safeId = sanitizeSafeId(decodedVal);
+			if (!safeId) {
+				continue;
+			}
+			safeAttrs.push(`id="${escapeHtmlText(safeId)}"`);
+			continue;
+		}
+		if (attrName === 'href' || attrName === 'src') {
+			if (!STRICT_URI_REGEXP.test(decodedVal.trim())) {
+				continue;
+			}
+		}
+		safeAttrs.push(`${attrName}="${escapeHtmlText(decodedVal)}"`);
+	}
+	return safeAttrs.length > 0 ? ` ${safeAttrs.join(' ')}` : '';
+}
+
+function findUnquotedLtBefore(input: string, startIndex: number, endIndex: number): number {
+	let quote: '"' | "'" | null = null;
+	for (let i = startIndex + 1; i < endIndex; i += 1) {
+		const ch = input[i];
+		if (quote) {
+			if (ch === quote) {
+				quote = null;
+			}
+			continue;
+		}
+		if (ch === '"' || ch === "'") {
+			quote = ch;
+		} else if (ch === '<') {
+			return i;
+		}
+	}
+	return -1;
+}
+
+function sanitizeHtmlEdgePass(input: string, escapeNestedLt: boolean): string {
+	let out = '';
+	let i = 0;
+	const forbiddenStack: string[] = [];
+
+	while (i < input.length) {
+		const lt = input.indexOf('<', i);
+		if (lt === -1) {
+			if (forbiddenStack.length === 0) {
+				out += input.slice(i);
+			}
+			break;
+		}
+
+		if (forbiddenStack.length === 0 && lt > i) {
+			out += input.slice(i, lt);
+		}
+
+		if (input.startsWith('<!--', lt)) {
+			const commentEnd = input.indexOf('-->', lt + 4);
+			i = commentEnd === -1 ? input.length : commentEnd + 3;
+			continue;
+		}
+
+		const gt = findTagEnd(input, lt);
+		if (gt === -1) {
+			if (forbiddenStack.length === 0) {
+				out += '&lt;' + input.slice(lt + 1);
+			}
+			break;
+		}
+
+		const nestedLt = findUnquotedLtBefore(input, lt, gt);
+		if (nestedLt !== -1) {
+			if (forbiddenStack.length === 0) {
+				const prefix = input.slice(lt + 1, nestedLt);
+				out += escapeNestedLt ? `&lt;${prefix}` : `<${prefix}`;
+			}
+			i = nestedLt;
+			continue;
+		}
+
+		const token = input.slice(lt + 1, gt);
+		const tagMatch = /^(\/?)\s*([a-zA-Z][a-zA-Z0-9-]*)([\s\S]*)$/.exec(token);
+		if (!tagMatch) {
+			if (forbiddenStack.length === 0) {
+				out += '&lt;' + token + '&gt;';
+			}
+			i = gt + 1;
+			continue;
+		}
+
+		const isClosing = tagMatch[1] === '/';
+		const tag = tagMatch[2].toLowerCase();
+		let rest = tagMatch[3] ?? '';
+		const isSelfClosing = !isClosing && /\/\s*$/.test(rest);
+		if (isSelfClosing) {
+			rest = rest.replace(/\/\s*$/, '');
+		}
+
+		if (FORBIDDEN_CONTAINER_TAGS.has(tag)) {
+			if (isClosing) {
+				const idx = forbiddenStack.lastIndexOf(tag);
+				if (idx !== -1) {
+					forbiddenStack.splice(idx, forbiddenStack.length - idx);
+				}
+			} else if (!isSelfClosing) {
+				forbiddenStack.push(tag);
+			}
+			i = gt + 1;
+			continue;
+		}
+
+		if (forbiddenStack.length > 0) {
+			i = gt + 1;
+			continue;
+		}
+
+		if (!STRICT_ALLOWED_TAGS_SET.has(tag)) {
+			i = gt + 1;
+			continue;
+		}
+
+		if (isClosing) {
+			out += `</${tag}>`;
+		} else {
+			const attrStr = sanitizeTagAttributes(rest);
+			out += isSelfClosing ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`;
+		}
+
+		i = gt + 1;
+	}
+
+	return out;
+}
+
 /**
  * Deterministic zero-DOM fallback sanitizer used only in headless edge runtimes (`workerd`)
  * where `isomorphic-dompurify` cannot initialize a browser/jsdom `document`.
  */
 export function sanitizeHtmlEdgeFallback(rawHtml: string): string {
-	let output = rawHtml;
-	for (const tag of FORBIDDEN_CONTAINER_TAGS) {
-		const blockRe = new RegExp(`<${tag}\\b[^>]*>[\\s\\S]*?<\\/${tag}>`, 'gi');
-		const selfClosingRe = new RegExp(`<${tag}\\b[^>]*\\/?>`, 'gi');
-		output = output.replace(blockRe, '').replace(selfClosingRe, '');
+	let current = rawHtml;
+	for (let pass = 0; pass < 5; pass += 1) {
+		const next = sanitizeHtmlEdgePass(current, false);
+		if (next === current) {
+			break;
+		}
+		current = next;
 	}
-
-	return output
-		.replace(/<\/?([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*)>/g, (fullMatch, rawTag: string, rawAttrs: string) => {
-			const tag = rawTag.toLowerCase();
-			if (!STRICT_ALLOWED_TAGS_SET.has(tag)) {
-				return '';
-			}
-			if (fullMatch.startsWith('</')) {
-				return `</${tag}>`;
-			}
-			const isSelfClosing = fullMatch.trimEnd().endsWith('/>');
-			const safeAttrs: string[] = [];
-			const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-			let match: RegExpExecArray | null;
-			while ((match = attrRe.exec(rawAttrs)) !== null) {
-				const attrName = match[1].toLowerCase();
-				const attrVal = match[2] ?? match[3] ?? match[4] ?? '';
-				if (!STRICT_ALLOWED_ATTR_SET.has(attrName)) {
-					continue;
-				}
-				if (attrName === 'href' || attrName === 'src') {
-					if (!STRICT_URI_REGEXP.test(attrVal.trim())) {
-						continue;
-					}
-				}
-				safeAttrs.push(`${attrName}="${escapeHtmlText(attrVal)}"`);
-			}
-			const attrStr = safeAttrs.length > 0 ? ` ${safeAttrs.join(' ')}` : '';
-			return isSelfClosing ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`;
-		})
-		.trim();
+	return sanitizeHtmlEdgePass(current, true).trim();
 }
 
 const markdownParser = unified().use(remarkParse).use(remarkDirective);

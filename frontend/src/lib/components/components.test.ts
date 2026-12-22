@@ -121,5 +121,10 @@ describe('CozyImage, CozyCard, and Cozy-Tech CSS guardrails', () => {
 		expect(cssWithoutComments.toLowerCase()).not.toContain('#ffffff');
 		expect(cssWithoutComments).toContain("--color-bg: #f4efe6");
 		expect(cssWithoutComments).toContain("--color-bg: #171a18");
+
+		const favicon = readFileSync(new URL('../../../static/favicon.svg', import.meta.url), 'utf-8');
+		expect(favicon.toLowerCase()).not.toContain('#000000');
+		expect(favicon.toLowerCase()).not.toContain('#ffffff');
+		expect(favicon).toContain('#f4efe6');
 	});
 });
