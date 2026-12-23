@@ -12,6 +12,18 @@ export const EDGE_CACHE_HEADERS = {
 	SYNDICATION: 'public, max-age=300, s-maxage=900, stale-while-revalidate=86400'
 } as const;
 
+export const CDN_CACHE_HEADERS = {
+	TIMELINE: 'public, max-age=300, stale-while-revalidate=86400, stale-if-error=86400',
+	SEARCH: 'public, max-age=60, stale-while-revalidate=600, stale-if-error=3600',
+	POST_DETAIL: 'public, max-age=600, stale-while-revalidate=86400, stale-if-error=86400',
+	ON_THIS_DAY: 'public, max-age=300, stale-while-revalidate=86400, stale-if-error=86400',
+	SYNDICATION: 'public, max-age=900, stale-while-revalidate=86400, stale-if-error=86400'
+} as const;
+
+export const NO_STORE_CACHE_HEADERS = {
+	'cache-control': 'no-store'
+} as const;
+
 const MONTH_NAMES = [
 	'January',
 	'February',

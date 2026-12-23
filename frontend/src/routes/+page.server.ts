@@ -1,18 +1,16 @@
 import { ApiError, createApiClient, type PostSummary, type Taxonomy } from '#lib/api/client.ts';
-import { EDGE_CACHE_HEADERS } from '#lib/timeline.ts';
+import {
+	CDN_CACHE_HEADERS,
+	EDGE_CACHE_HEADERS,
+	NO_STORE_CACHE_HEADERS
+} from '#lib/timeline.ts';
 import type { PageServerLoad } from './$types';
 
-export const load: PageServerLoad = async ({ fetch, platform, setHeaders, url }) => {
+export const load: PageServerLoad = async ({ fetch, parent, platform, setHeaders, url }) => {
 	const category = url.searchParams.get('category')?.trim() || null;
 	const tag = url.searchParams.get('tag')?.trim() || null;
 	const cursor = url.searchParams.get('cursor')?.trim() || null;
 	const searchQuery = url.searchParams.get('q')?.trim() || '';
-
-	setHeaders({
-		'cache-control': searchQuery
-			? 'public, max-age=30, s-maxage=60, stale-while-revalidate=600'
-			: EDGE_CACHE_HEADERS.TIMELINE
-	});
 
 	const client = createApiClient({
 		fetch,
@@ -26,8 +24,8 @@ export const load: PageServerLoad = async ({ fetch, platform, setHeaders, url })
 	let apiError: string | null = null;
 
 	try {
-		const [taxonomyRes, feedOrSearch] = await Promise.all([
-			client.listTaxonomy(),
+		const [parentData, feedOrSearch] = await Promise.all([
+			parent(),
 			searchQuery
 				? client.searchPosts({
 						q: searchQuery,
@@ -43,13 +41,20 @@ export const load: PageServerLoad = async ({ fetch, platform, setHeaders, url })
 					})
 		]);
 
-		taxonomy = taxonomyRes;
+		taxonomy = parentData.taxonomy;
 		posts = feedOrSearch.items;
 		if ('has_more' in feedOrSearch) {
 			hasMore = feedOrSearch.has_more;
 			nextCursor = feedOrSearch.next_cursor ?? null;
 		}
+		setHeaders({
+			'cache-control': searchQuery
+				? 'public, max-age=30, s-maxage=60, stale-while-revalidate=600'
+				: EDGE_CACHE_HEADERS.TIMELINE,
+			'cdn-cache-control': searchQuery ? CDN_CACHE_HEADERS.SEARCH : CDN_CACHE_HEADERS.TIMELINE
+		});
 	} catch (err) {
+		setHeaders(NO_STORE_CACHE_HEADERS);
 		if (err instanceof ApiError) {
 			apiError = err.detail;
 		} else {
@@ -66,6 +71,6 @@ export const load: PageServerLoad = async ({ fetch, platform, setHeaders, url })
 		activeTag: tag,
 		searchQuery,
 		apiError,
-		canonicalUrl: url.href
+		canonicalUrl: `${url.origin}${url.pathname}`
 	};
 };

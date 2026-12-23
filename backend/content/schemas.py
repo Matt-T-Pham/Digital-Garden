@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from datetime import date, datetime
 from typing import Any, Literal
 
 from ninja import Schema
-from pydantic import ConfigDict, Field
+from pydantic import ConfigDict, Field, field_validator
 
 AllowedMediaMimeType = Literal[
     "image/jpeg",
@@ -191,6 +192,18 @@ class StudioPostCreateIn(Schema):
     published_at: datetime | None = None
     published_local_date: date | None = None
 
+    @field_validator("cover_image_url")
+    @classmethod
+    def validate_cover_image_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not re.match(r"^(?:https?://|/(?!/))", cleaned, re.IGNORECASE):
+            raise ValueError("cover_image_url must use https://, http://, or a root-relative path.")
+        return cleaned
+
 
 class StudioPostUpdateIn(Schema):
     """Partial update payload for editing or publishing an existing post from /studio."""
@@ -207,20 +220,32 @@ class StudioPostUpdateIn(Schema):
     published_at: datetime | None = None
     published_local_date: date | None = None
 
+    @field_validator("cover_image_url")
+    @classmethod
+    def validate_cover_image_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if not re.match(r"^(?:https?://|/(?!/))", cleaned, re.IGNORECASE):
+            raise ValueError("cover_image_url must use https://, http://, or a root-relative path.")
+        return cleaned
+
 
 class StudioCategoryCreateIn(Schema):
     """Payload to create a new content Category (e.g. Travel, Projects) from /studio."""
 
-    name: str = Field(..., min_length=1, max_length=100)
-    slug: str | None = Field(default=None, max_length=100)
+    name: str = Field(..., min_length=1, max_length=50)
+    slug: str | None = Field(default=None, max_length=50)
     icon_key: str = Field(default="folder", min_length=1, max_length=50)
 
 
 class StudioTagCreateIn(Schema):
     """Payload to create a new Tag (e.g. kilimanjaro, diy) from /studio."""
 
-    name: str = Field(..., min_length=1, max_length=100)
-    slug: str | None = Field(default=None, max_length=100)
+    name: str = Field(..., min_length=1, max_length=50)
+    slug: str | None = Field(default=None, max_length=50)
 
 
 class ErrorOut(Schema):

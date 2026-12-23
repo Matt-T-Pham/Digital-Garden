@@ -271,7 +271,11 @@
 			const method = activePostId ? 'PATCH' : 'POST';
 			const res = await fetch(url, {
 				method,
-				headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+				headers: {
+					'Content-Type': 'application/json',
+					Accept: 'application/json',
+					'X-Digital-Garden-Studio': '1'
+				},
 				body: JSON.stringify(payload)
 			});
 
@@ -313,7 +317,10 @@
 		saving = true;
 		notice = null;
 		try {
-			const res = await fetch(`/api/studio/posts/${activePostId}`, { method: 'DELETE' });
+			const res = await fetch(`/api/studio/posts/${activePostId}`, {
+				method: 'DELETE',
+				headers: { 'X-Digital-Garden-Studio': '1' }
+			});
 			if (!res.ok && res.status !== 204) {
 				const err = (await res.json().catch(() => ({}))) as { detail?: string };
 				throw new Error(err.detail ?? `Delete failed (HTTP ${res.status}).`);
@@ -340,7 +347,11 @@
 		try {
 			const res = await fetch('/api/studio/categories', {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+				headers: {
+					'Content-Type': 'application/json',
+					Accept: 'application/json',
+					'X-Digital-Garden-Studio': '1'
+				},
 				body: JSON.stringify({ name: cleaned, icon_key: newCategoryIcon })
 			});
 			if (!res.ok) {
@@ -369,7 +380,11 @@
 		try {
 			const res = await fetch('/api/studio/tags', {
 				method: 'POST',
-				headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+				headers: {
+					'Content-Type': 'application/json',
+					Accept: 'application/json',
+					'X-Digital-Garden-Studio': '1'
+				},
 				body: JSON.stringify({ name: cleaned })
 			});
 			if (!res.ok) {

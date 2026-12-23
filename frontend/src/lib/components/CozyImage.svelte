@@ -73,9 +73,8 @@
 	});
 
 	$effect(() => {
-		if (imgEl && imgEl.complete && imgEl.naturalWidth > 0) {
-			loaded = true;
-		}
+		void fallbackSrc;
+		loaded = Boolean(imgEl && imgEl.complete && imgEl.naturalWidth > 0);
 	});
 </script>
 
@@ -106,6 +105,7 @@
 			class="cozy-image__img"
 			class:is-loaded={loaded}
 			onload={() => (loaded = true)}
+			onerror={() => (loaded = true)}
 		/>
 	</div>
 
