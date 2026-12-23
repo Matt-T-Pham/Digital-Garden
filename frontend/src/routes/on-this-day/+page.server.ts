@@ -1,5 +1,9 @@
 import { ApiError, createApiClient, type PostSummary } from '#lib/api/client.ts';
-import { EDGE_CACHE_HEADERS } from '#lib/timeline.ts';
+import {
+	CDN_CACHE_HEADERS,
+	EDGE_CACHE_HEADERS,
+	NO_STORE_CACHE_HEADERS
+} from '#lib/timeline.ts';
 import type { PageServerLoad } from './$types';
 
 function currentUtcMonthDay(): string {
@@ -11,10 +15,6 @@ function currentUtcMonthDay(): string {
 
 export const load: PageServerLoad = async ({ fetch, platform, setHeaders, url }) => {
 	const requestedMonthDay = url.searchParams.get('month_day')?.trim() || null;
-
-	setHeaders({
-		'cache-control': EDGE_CACHE_HEADERS.ON_THIS_DAY
-	});
 
 	const client = createApiClient({
 		fetch,
@@ -31,7 +31,12 @@ export const load: PageServerLoad = async ({ fetch, platform, setHeaders, url })
 		);
 		monthDay = res.month_day;
 		items = res.items;
+		setHeaders({
+			'cache-control': EDGE_CACHE_HEADERS.ON_THIS_DAY,
+			'cdn-cache-control': CDN_CACHE_HEADERS.ON_THIS_DAY
+		});
 	} catch (err) {
+		setHeaders(NO_STORE_CACHE_HEADERS);
 		if (err instanceof ApiError) {
 			errorMessage = err.detail;
 		} else {
@@ -43,6 +48,6 @@ export const load: PageServerLoad = async ({ fetch, platform, setHeaders, url })
 		monthDay,
 		items,
 		errorMessage,
-		canonicalUrl: url.href
+		canonicalUrl: `${url.origin}${url.pathname}`
 	};
 };

@@ -612,3 +612,52 @@ def test_cf_access_middleware_enforces_allowed_emails_allowlist() -> None:
         assert allowed.status_code == 200
         assert allowed.json()["author_email"] == "matt@example.com"
     get_jwk_client.cache_clear()
+
+
+@pytest.mark.django_db
+def test_healthcheck_resolves_host_and_port_for_production_allowed_hosts() -> None:
+    """core.healthcheck honors DJANGO_ALLOWED_HOSTS and dynamic PORT in production mode."""
+    from unittest.mock import MagicMock, patch
+
+    from core.healthcheck import resolve_healthcheck_host, run_healthcheck
+
+    assert resolve_healthcheck_host("api.garden.example.com,backup.example.com") == (
+        "api.garden.example.com"
+    )
+    assert resolve_healthcheck_host(".garden.example.com") == "garden.example.com"
+    assert resolve_healthcheck_host("*, ,") == "127.0.0.1"
+    assert resolve_healthcheck_host("") == "127.0.0.1"
+
+    captured_request: dict[str, object] = {}
+
+    def fake_urlopen(req: object, timeout: float = 3.0) -> MagicMock:
+        captured_request["url"] = req.full_url  # type: ignore[attr-defined]
+        captured_request["host"] = req.get_header("Host")  # type: ignore[attr-defined]
+        captured_request["timeout"] = timeout
+        resp = MagicMock()
+        resp.status = 200
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = False
+        return resp
+
+    with patch("core.healthcheck.urllib.request.urlopen", side_effect=fake_urlopen):
+        exit_code = run_healthcheck(
+            port="10000",
+            allowed_hosts="api.garden.example.com",
+            timeout=2.5,
+        )
+    assert exit_code == 0
+    assert captured_request["url"] == "http://127.0.0.1:10000/api/health"
+    assert captured_request["host"] == "api.garden.example.com"
+    assert captured_request["timeout"] == 2.5
+
+    # Domain-scoped ALLOWED_HOSTS accepts the resolved Host and rejects 127.0.0.1:8000.
+    with override_settings(
+        DEBUG=False,
+        SECURE_SSL_REDIRECT=False,
+        ALLOWED_HOSTS=["api.garden.example.com"],
+    ):
+        client = Client()
+        assert client.get("/api/health", HTTP_HOST="127.0.0.1:8000").status_code == 400
+        resolved_host = resolve_healthcheck_host("api.garden.example.com")
+        assert client.get("/api/health", HTTP_HOST=resolved_host).status_code == 200

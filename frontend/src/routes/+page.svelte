@@ -21,6 +21,7 @@
 		content="A single-tenant personal portfolio and digital garden documenting software architecture, scuba dives, training logs, and photography."
 	/>
 	<meta property="og:url" content={data.canonicalUrl} />
+	<link rel="canonical" href={data.canonicalUrl} />
 	<link rel="alternate" type="application/rss+xml" title="Digital Garden RSS" href="/rss.xml" />
 </svelte:head>
 

@@ -229,3 +229,19 @@ class PostMedia(models.Model):
 
     def __str__(self) -> str:
         return self.r2_object_key
+
+
+def link_unattached_post_media(post: Post) -> int:
+    """Attach unlinked PostMedia rows referenced in cover_image_url or content_markdown."""
+    unlinked_ids = [
+        media.id
+        for media in PostMedia.objects.filter(post__isnull=True).only("id", "public_url")
+        if media.public_url
+        and (
+            media.public_url == post.cover_image_url
+            or media.public_url in (post.content_markdown or "")
+        )
+    ]
+    if not unlinked_ids:
+        return 0
+    return PostMedia.objects.filter(id__in=unlinked_ids, post__isnull=True).update(post=post)

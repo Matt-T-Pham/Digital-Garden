@@ -29,7 +29,13 @@ A single-tenant, read-heavy personal portfolio and digital garden built with a *
   - Added authenticated `POST /api/media/presign/` issuing 60-second S3v4 pre-signed Cloudflare R2 `PUT` URLs cryptographically bound to allowlisted image MIME types (`image/jpeg`, `image/png`, `image/webp`, `image/avif`) and exact `Content-Length` (capped by `R2_MAX_UPLOAD_BYTES`, default 20 MiB).
   - Added authenticated `POST /api/media/` persisting `PostMedia` dimensions, `BlurHash`, and strictly allowlisted exposure metadata (`CameraMetadataIn` with `extra="forbid"` rejecting GPS/serial/timestamp keys).
   - Built zero-dependency browser uploader (`backend/content/static/content/js/r2_uploader.js`) that extracts non-sensitive JPEG exposure tags, scrubs all binary EXIF/GPS/serial metadata via HTML5 Canvas, computes `4x3` Wolt BlurHash, uploads directly to R2, and inserts Markdown image syntax at the editor cursor.
-  - Registered `Category`, `Tag`, `Post`, and `PostMedia` in `backend/content/admin.py` with `MarkdownR2EditorWidget` and automatic linking of unattached `PostMedia` records on post save.
+  - Registered `Category`, `Tag`, `Post`, and `PostMedia` in `backend/content/admin.py` with `MarkdownR2EditorWidget` and automatic linking of unattached `PostMedia` records on post save (shared via `link_unattached_post_media()`).
+- **Desktop OS Shell & Private `/studio` Writer:**
+  - Wrapped routes in a persistent Cozy-Tech neo-skeuomorphic Desktop OS shell (`frontend/src/lib/os/`) with a permanent centered main window, dynamic `Snap Center` / `Snap Left` / `Snap Right` resizing, theme-reactive SVG wallpapers, `⌘K` Spotlight search, and automatic Reader Mode degradation on mobile viewports.
+  - Added private Cloudflare Access-gated `/studio` authoring workspace (`frontend/src/routes/studio/`, `/api/studio/[...path]/+server.ts`, `/api/studio/*` Django Ninja routes) with live Markdown + `:::gear-loadout` preview, inline Category/Tag creation, client-side EXIF scrubbing with safe exposure telemetry extraction, and Zero-Trust CSRF protections (`Origin`, `Sec-Fetch-Site`, `Content-Type: application/json`, 1 MiB body limit, and `X-Digital-Garden-Studio: 1`).
+- **Pre-Production Audit Hardening:**
+  - Upgraded to `litestream/litestream:0.5.20` with canonical `v0.5` `snapshot.retention: 168h`, singular `replica:`, and dynamic `${SQLITE_DB_PATH:-/app/data/db.sqlite3}`; added `backend/core/healthcheck.py` honoring dynamic `$PORT` and `DJANGO_ALLOWED_HOSTS`.
+  - Added `CDN-Cache-Control` `stale-if-error` edge headers emitted only on successful origin responses (`no-store` / `503` outage isolation), hash-mode CSP + security headers in `frontend/src/hooks.server.ts`, quote-aware `workerd` HTML sanitizer, clean canonical URLs, `CozyImage` dynamic `src` reset, and Cozy-Tech `favicon.svg`.
 
 ## Directory Layout
 
@@ -41,9 +47,10 @@ Digital-Garden/
 ├── backend/
 │   ├── core/
 │   │   ├── api.py                 # Django Ninja OpenAPI 3.1 router (DEBUG-gated docs)
+│   │   ├── healthcheck.py         # Container HEALTHCHECK honoring PORT & ALLOWED_HOSTS
 │   │   ├── middleware.py          # Verifies Cf-Access-Jwt-Assertion header at origin
 │   │   ├── settings.py            # SQLite WAL/IMMEDIATE, WhiteNoise, R2 & Access config
-│   │   ├── tests.py               # Core settings, PRAGMA, WhiteNoise, Access & API tests
+│   │   ├── tests.py               # Core settings, PRAGMA, WhiteNoise, Access & healthcheck tests
 │   │   ├── urls.py                # Routes /admin/ and /api/
 │   │   └── wsgi.py                # Gunicorn WSGI entrypoint
 │   ├── content/
@@ -54,25 +61,28 @@ Digital-Garden/
 │   │   ├── static/content/js/
 │   │   │   └── r2_uploader.js     # Client-side EXIF scrubber, BlurHash & R2 dropzone
 │   │   ├── admin.py               # Markdown editor + custom R2 upload widget hook
-│   │   ├── api.py                 # Feed, On-This-Day, FTS5 search & R2 presign API
+│   │   ├── api.py                 # Feed, On-This-Day, FTS5 search, Studio CRUD & R2 presign API
 │   │   ├── managers.py            # PublishedPostManager & sanitized FTS5 search
-│   │   ├── models.py              # Category, Tag, Post, PostTag, PostMedia
+│   │   ├── models.py              # Category, Tag, Post, PostTag, PostMedia & media linker
 │   │   ├── schemas.py             # Pydantic schemas for OpenAPI 3.1 export
-│   │   └── tests.py               # Model, constraint, FTS5, API, R2 & admin tests
+│   │   └── tests.py               # Model, constraint, FTS5, API, Studio, R2 & admin tests
 │   ├── data/                      # Isolated SQLite directory (db.sqlite3 gitignored)
-│   ├── .dockerignore              # Excludes venv, caches & local SQLite artifacts
-│   ├── Dockerfile                 # Non-root (UID 10001) uv + Litestream v0.5.17 image
+│   ├── .dockerignore              # Excludes venv, demo assets, .env*, tests & SQLite files
+│   ├── Dockerfile                 # Non-root (UID 10001) uv + Litestream v0.5.20 image
 │   ├── conftest.py                # Shared in-memory SQLite pytest fixture
 │   ├── entrypoint.sh              # Litestream restore, migrate, collectstatic & Gunicorn
-│   ├── litestream.yml             # Streams /app/data/db.sqlite3 WAL frames to R2
+│   ├── litestream.yml             # Litestream v0.5 LTX replication to R2 (168h retention)
 │   ├── manage.py
 │   ├── pyproject.toml             # uv dependency manifest
 │   └── uv.lock                    # Deterministic Python lockfile
 ├── frontend/
+│   ├── static/
+│   │   └── favicon.svg            # Cozy-Tech Hygge favicon
 │   ├── src/
 │   │   ├── app.css                # Cozy-Tech Hygge/Gothic palettes, typography & 2px tokens
 │   │   ├── app.d.ts               # Cloudflare Workers App.Platform ambient types
 │   │   ├── app.html               # SvelteKit HTML shell + pre-paint theme initializer
+│   │   ├── hooks.server.ts        # Security headers (nosniff, Referrer-Policy, X-Frame-Options)
 │   │   ├── lib/
 │   │   │   ├── api/
 │   │   │   │   ├── client.ts      # Typed fetch wrapper derived from schema.d.ts
@@ -84,9 +94,14 @@ Digital-Garden/
 │   │   │   │   ├── media.ts             # Cloudflare /cdn-cgi/image & EXIF format helpers
 │   │   │   │   └── components.test.ts   # Vitest SSR & Cloudflare transform tests
 │   │   │   ├── markdown/
-│   │   │   │   ├── parser.ts      # unified + remark-directive + DOMPurify AST pipeline
-│   │   │   │   ├── parser.test.ts # Vitest XSS, directive & GearLoadout SSR tests
+│   │   │   │   ├── parser.ts      # unified + remark-directive + DOMPurify / workerd tokenizer
+│   │   │   │   ├── parser.test.ts # Vitest XSS, workerd parity & GearLoadout SSR tests
 │   │   │   │   └── GearLoadout.svelte # Interactive Cozy-Tech :::gear-loadout card
+│   │   │   ├── studio/
+│   │   │   │   ├── exifUpload.ts  # EXIF scrubber, safe exposure extractor & R2 uploader
+│   │   │   │   ├── proxy.ts       # Studio JWT extractor, subpath allowlist & CSRF validator
+│   │   │   │   ├── templates.ts   # Travel/Project/Gear Markdown templates
+│   │   │   │   └── studio.test.ts # Vitest proxy CSRF, EXIF & Studio SSR tests
 │   │   │   ├── os/
 │   │   │   │   ├── windowManager.svelte.ts # Svelte 5 rune multi-window OS state & reconciliation
 │   │   │   │   ├── windowManager.test.ts   # Vitest window manager, OS chrome & search proxy tests
@@ -101,15 +116,19 @@ Digital-Garden/
 │   │   │   │   ├── TimelineView.svelte     # File Explorer timeline view (OS + Reader Mode)
 │   │   │   │   ├── PostDetailView.svelte   # Document Reader view (OS + Reader Mode)
 │   │   │   │   └── OnThisDayView.svelte    # Almanac view (OS + Reader Mode)
-│   │   │   ├── timeline.ts        # Year/Month grouping, edge cache headers & RSS/Sitemap XML
-│   │   │   └── timeline.test.ts   # Vitest route loader, edge cache & XML tests
+│   │   │   ├── timeline.ts        # Year/Month grouping, edge/CDN cache headers & XML
+│   │   │   └── timeline.test.ts   # Vitest loader, outage isolation, hooks & XML tests
 │   │   └── routes/
 │   │       ├── +layout.server.ts  # Supplies live taxonomy folders to Desktop OS icons
 │   │       ├── +layout.svelte     # Persistent Desktop OS shell + automatic mobile/Reader Mode
 │   │       ├── +page.server.ts    # Edge-cached timeline, taxonomy filters & FTS5 search
 │   │       ├── +page.svelte       # Chronological Year/Month Cozy-Tech archive
-│   │       ├── api/search/
-│   │       │   └── +server.ts     # Edge-cached FTS5 proxy for Spotlight search
+│   │       ├── studio/
+│   │       │   ├── +page.server.ts # Private CF Access Studio loader
+│   │       │   └── +page.svelte    # Split-pane Markdown & EXIF-scrubbed R2 editor
+│   │       ├── api/
+│   │       │   ├── search/+server.ts         # Edge-cached FTS5 proxy for Spotlight search
+│   │       │   └── studio/[...path]/+server.ts # CSRF-hardened Zero-Trust Studio proxy
 │   │       ├── posts/[slug]/
 │   │       │   ├── +page.server.ts # Edge-cached post detail + runtime Markdown + OG 1200x630
 │   │       │   └── +page.svelte   # Post detail view with OpenGraph tags & GearLoadout
@@ -117,14 +136,14 @@ Digital-Garden/
 │   │       │   ├── +page.server.ts # Edge-cached indexed published_month_day lookup
 │   │       │   └── +page.svelte   # Historical entries matching local MM-DD
 │   │       ├── rss.xml/
-│   │       │   └── +server.ts     # Edge-cached RSS 2.0 syndication feed
+│   │       │   └── +server.ts     # Edge-cached RSS 2.0 syndication feed (503 outage guard)
 │   │       └── sitemap.xml/
-│   │           └── +server.ts     # Edge-cached XML sitemap
+│   │           └── +server.ts     # Edge-cached XML sitemap (503 outage guard)
 │   ├── cloudflare.config.ts       # Cloudflare Workers config for @sveltejs/adapter-cloudflare v10
 │   ├── package.json               # SvelteKit 3, Cloudflare adapter, unified & OpenAPI tooling
 │   ├── package-lock.json          # Deterministic Node.js lockfile
 │   ├── tsconfig.json              # Strict TypeScript extending $app/tsconfig
-│   ├── vite.config.ts             # SvelteKit 3 plugin, adapter-cloudflare & Vitest config
+│   ├── vite.config.ts             # SvelteKit 3 plugin, hash-mode CSP & Vitest config
 │   └── wrangler.toml              # Wrangler CLI edge compatibility configuration
 ├── postman/
 │   ├── digital-garden.postman_collection.json # Postman v2.1 API & Edge SSR collection

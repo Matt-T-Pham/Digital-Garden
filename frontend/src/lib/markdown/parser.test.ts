@@ -141,4 +141,30 @@ describe('XSS sanitization and runtime Markdown AST pipeline', () => {
 		expect(rendered.body).toContain('1.58 kg');
 		expect(rendered.body).toContain('2/2 packed');
 	});
+
+	it('preserves quoted > arrows and query-string & without double escaping while neutralizing nested tags and DOM clobbering', () => {
+		const linkHtml =
+			'<a href="https://example.com/search?q=sqlite&amp;mode=wal" title="A &amp; B -&gt; C">Docs</a>';
+		expect(sanitizeHtmlEdgeFallback(linkHtml)).toBe(
+			'<a href="https://example.com/search?q=sqlite&amp;mode=wal" title="A &amp; B -&gt; C">Docs</a>'
+		);
+
+		const rawGtTitle = '<a href="https://example.com" title="a -> b">link</a>';
+		expect(sanitizeHtmlEdgeFallback(rawGtTitle)).toBe(
+			'<a href="https://example.com" title="a -&gt; b">link</a>'
+		);
+
+		const altArrow = '<p><img src="https://media.example.com/a.webp" alt="2 -> 3 transition" /></p>';
+		expect(sanitizeHtmlEdgeFallback(altArrow)).toBe(
+			'<p><img src="https://media.example.com/a.webp" alt="2 -&gt; 3 transition" /></p>'
+		);
+
+		const nestedStyle = '<sty<style></style>le>body{display:none}</sty<style></style>le><p>Safe</p>';
+		expect(sanitizeHtmlEdgeFallback(nestedStyle)).toBe('<p>Safe</p>');
+
+		const clobber = '<a id="location" href="https://example.com">x</a>';
+		expect(sanitizeHtmlEdgeFallback(clobber)).toBe(
+			'<a id="user-content-location" href="https://example.com">x</a>'
+		);
+	});
 });
