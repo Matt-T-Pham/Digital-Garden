@@ -123,7 +123,7 @@ export function deriveTitleFromPath(
 		return monthDay ? `On This Day (${monthDay})` : 'On This Day';
 	}
 	if (appType === 'search') return 'Spotlight Search (FTS5)';
-	if (appType === 'about') return 'README.md — Digital Garden';
+	if (appType === 'about') return 'About — Digital Garden';
 	const activeCat = typeof data?.activeCategory === 'string' ? data.activeCategory : null;
 	if (activeCat) return `Field Logs — ${activeCat}`;
 	return 'Field Logs Explorer';
@@ -545,7 +545,7 @@ export class DesktopWindowManager {
 	openAbout(): Promise<DesktopWindow> {
 		return this.openWindow('app://about', {
 			appType: 'about',
-			title: 'README.md — Digital Garden',
+			title: 'About — Digital Garden',
 			data: {},
 			centered: true
 		});

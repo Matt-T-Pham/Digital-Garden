@@ -3,7 +3,7 @@
 </script>
 
 <div class="about-doc prose">
-	<h2>README.md — Digital Garden</h2>
+	<h2>About — Digital Garden</h2>
 	<p>
 		A single-tenant, read-heavy personal portfolio and digital garden built for long-term proof of
 		work: engineering architecture notes, cold-water scuba dives, Jiu-Jitsu training logs, and

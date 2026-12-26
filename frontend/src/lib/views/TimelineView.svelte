@@ -190,7 +190,7 @@
 				type="search"
 				name="q"
 				class="cozy-input"
-				placeholder="Filter via SQLite FTS5 (titles, excerpts, gear loadouts)…"
+				placeholder="Search entries by title, notes, or gear…"
 				bind:value={searchDraft}
 			/>
 			<button type="submit" class="cozy-btn cozy-btn--accent">Search</button>
@@ -218,8 +218,7 @@
 						No entries matched <code>{data.searchQuery}</code>. Try another keyword or reset your
 						filters.
 					{:else}
-						Publish your first entry in Django Admin (or run <code>manage.py seed_demo_data</code>)
-						to populate the garden.
+						No field logs have been published yet. Check back soon.
 					{/if}
 				</p>
 			</CozyCard>
