@@ -99,11 +99,11 @@
 							onOpenAbout();
 						}}
 					>
-						About / README.md
+						About
 					</button>
 					<hr />
 					<a href="/rss.xml" role="menuitem" onclick={() => (menuOpen = false)}>
-						RSS 2.0 Feed (/rss.xml)
+						RSS Feed
 					</a>
 					<button
 						type="button"

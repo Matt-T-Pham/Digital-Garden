@@ -40,7 +40,7 @@
 			}
 			hasSearched = true;
 		} catch {
-			errorMessage = 'Unable to reach SQLite FTS5 search endpoint.';
+			errorMessage = 'Search is temporarily unavailable. Please try again.';
 			results = [];
 		} finally {
 			loading = false;
@@ -69,7 +69,7 @@
 			id="spotlight-input"
 			type="search"
 			class="cozy-input"
-			placeholder="Search SQLite FTS5 (e.g. kelp, car-camping-rav4, sqlite, kimura)…"
+			placeholder="Search field logs, tags, and gear…"
 			value={query}
 			oninput={(e) => handleInput((e.currentTarget as HTMLInputElement).value)}
 			autocomplete="off"
@@ -78,7 +78,7 @@
 	</form>
 
 	{#if loading}
-		<p class="spotlight__status">Querying Post_Search FTS5 index…</p>
+		<p class="spotlight__status">Searching entries…</p>
 	{:else if errorMessage}
 		<p class="spotlight__status">{errorMessage}</p>
 	{:else if hasSearched && results.length === 0}

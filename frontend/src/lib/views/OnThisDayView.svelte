@@ -41,7 +41,7 @@
 
 <section class="otd-header">
 	<div class="otd-header__top">
-		<p class="otd-header__kicker">HISTORICAL DISCOVERY · INDEXED LOCAL MONTH-DAY</p>
+		<p class="otd-header__kicker">ON THIS DAY · ARCHIVE BY DATE</p>
 		{#if onOpenTimeline}
 			<a
 				href="/"

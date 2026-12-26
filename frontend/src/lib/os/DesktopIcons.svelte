@@ -49,17 +49,17 @@
 
 	<button type="button" class="desktop-icon" onclick={onOpenSearch}>
 		<span class="desktop-icon__tile" aria-hidden="true">⌕</span>
-		<span class="desktop-icon__label">Search.fts</span>
+		<span class="desktop-icon__label">Search</span>
 	</button>
 
 	<button type="button" class="desktop-icon" onclick={onOpenAbout}>
 		<span class="desktop-icon__tile" aria-hidden="true">§</span>
-		<span class="desktop-icon__label">README.md</span>
+		<span class="desktop-icon__label">About</span>
 	</button>
 
 	<a href="/rss.xml" class="desktop-icon">
 		<span class="desktop-icon__tile desktop-icon__tile--sage" aria-hidden="true">ツ</span>
-		<span class="desktop-icon__label">rss.xml</span>
+		<span class="desktop-icon__label">RSS Feed</span>
 	</a>
 </aside>
 

@@ -693,7 +693,7 @@
 									<input
 										type="url"
 										class="cozy-input"
-										placeholder="https://media.example.com/..."
+										placeholder="https://media.yourdomain.com/..."
 										bind:value={coverImageUrl}
 									/>
 								</label>

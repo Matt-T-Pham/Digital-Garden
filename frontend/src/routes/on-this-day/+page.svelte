@@ -18,6 +18,10 @@
 	/>
 	<meta property="og:type" content="website" />
 	<meta property="og:title" content={`On This Day (${humanDate}) — Digital Garden`} />
+	<meta
+		property="og:description"
+		content={`Historical field logs and engineering notes published on ${humanDate} across the years.`}
+	/>
 	<meta property="og:url" content={data.canonicalUrl} />
 	<link rel="canonical" href={data.canonicalUrl} />
 </svelte:head>
