@@ -28,7 +28,7 @@
       "settings": {
         "python.defaultInterpreterPath": "/workspace/backend/.venv/bin/python",
         "python.testing.pytestEnabled": true,
-        "python.testing.pytestArgs": ["backend"],
+        "python.testing.pytestArgs": ["-c", "backend/pyproject.toml", "backend"],
         "[python]": {
           "editor.defaultFormatter": "charliermarsh.ruff",
           "editor.formatOnSave": true

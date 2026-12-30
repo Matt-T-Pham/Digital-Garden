@@ -27,13 +27,15 @@ htmlcov/
 dist/
 build/
 
-# Django staticfiles & local uploads
+# Django staticfiles & local demo media
 backend/staticfiles/
+backend/content/static/content/demo/
 
 # Node / SvelteKit / Cloudflare Wrangler
 node_modules/
 frontend/node_modules/
 frontend/.svelte-kit/
+frontend/.cloudflare/
 frontend/.wrangler/
 frontend/build/
 frontend/.vite/
