@@ -4,3 +4,6 @@ compatibility_flags = ["nodejs_compat"]
 
 [vars]
 PUBLIC_API_URL = "http://localhost:8000/api"
+
+[env.production.vars]
+PUBLIC_API_URL = "https://api.mattpham.garden/api"

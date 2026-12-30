@@ -1,0 +1,44 @@
+name = "digital-garden-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+[[containers]]
+class_name = "BackendContainer"
+scheduling_policy = "durable_object"
+
+[containers.images.base]
+dockerfile = "../backend/Dockerfile"
+build_context = "../backend"
+
+[[durable_objects.bindings]]
+name = "BACKEND_CONTAINER"
+class_name = "BackendContainer"
+
+[exports.BackendContainer]
+type = "durable-object"
+storage = "sqlite"
+
+[vars]
+CONTAINER_INSTANCE_TYPE = "basic"
+CONTAINER_INACTIVITY_TIMEOUT_MS = "300000"
+DJANGO_DEBUG = "false"
+DJANGO_SECURE_SSL_REDIRECT = "false"
+DJANGO_ALLOWED_HOSTS = "api.mattpham.garden,container,localhost,127.0.0.1"
+DJANGO_CSRF_TRUSTED_ORIGINS = "https://mattpham.garden,https://api.mattpham.garden"
+GUNICORN_WORKERS = "2"
+GUNICORN_THREADS = "4"
+
+# Set these via `npx wrangler secret put <NAME>` (never commit secrets):
+# - DJANGO_SECRET_KEY
+# - LITESTREAM_R2_BUCKET
+# - LITESTREAM_R2_ENDPOINT
+# - LITESTREAM_ACCESS_KEY_ID
+# - LITESTREAM_SECRET_ACCESS_KEY
+# - R2_ACCOUNT_ID
+# - R2_BUCKET_NAME
+# - R2_ACCESS_KEY_ID
+# - R2_SECRET_ACCESS_KEY
+# - R2_PUBLIC_BASE_URL
+# - CF_ACCESS_TEAM_DOMAIN
+# - CF_ACCESS_AUD
+# - CF_ACCESS_ALLOWED_EMAILS

@@ -34,7 +34,9 @@ if [[ "${LITESTREAM_DISABLE:-false}" != "true" ]]; then
 fi
 
 python manage.py migrate --noinput
-python manage.py collectstatic --noinput
+if [[ ! -f /app/staticfiles/staticfiles.json ]]; then
+  python manage.py collectstatic --noinput
+fi
 
 GUNICORN_CMD="gunicorn core.wsgi:application --bind 0.0.0.0:${PORT} --workers ${GUNICORN_WORKERS} --threads ${GUNICORN_THREADS} --timeout 60 --access-logfile - --error-logfile -"
 

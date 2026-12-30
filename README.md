@@ -474,3 +474,54 @@ Promotion path: `feature/*` or `fix/*` -> `development` -> `uat` -> `main`.
 - [x] **Step 4.2:** Runtime Markdown AST Parser & Custom Directives (`unified`, `remark-directive`, `isomorphic-dompurify`, `GearLoadout.svelte`)
 - [x] **Step 5.1:** Cozy-Tech Design Tokens & Zero-CLS Media Components (`app.css`, `CozyCard.svelte`, `CozyImage.svelte`, `media.ts`, `+layout.svelte`)
 - [x] **Step 5.2:** Public Routes, Edge Caching (`s-maxage`), OpenGraph Tags & `/rss.xml` / `/sitemap.xml` Syndication
+
+## 6. Deploying 100% on Cloudflare (Workers + Cloudflare Containers)
+
+Both the SvelteKit frontend (`frontend/`) and the Django + SQLite + Litestream backend (`backend-worker/` wrapping `backend/Dockerfile`) deploy natively inside Cloudflare (requires the **$5/mo Workers Paid** plan for Cloudflare Containers).
+
+### Backend API Worker (`backend-worker/`)
+
+1. Install dependencies and verify TypeScript types:
+
+```bash
+cd backend-worker
+npm install
+npm run check
+```
+
+2. Set all required runtime secrets via Wrangler:
+
+```bash
+npx wrangler secret put DJANGO_SECRET_KEY
+npx wrangler secret put LITESTREAM_R2_BUCKET
+npx wrangler secret put LITESTREAM_R2_ENDPOINT
+npx wrangler secret put LITESTREAM_ACCESS_KEY_ID
+npx wrangler secret put LITESTREAM_SECRET_ACCESS_KEY
+npx wrangler secret put R2_ACCOUNT_ID
+npx wrangler secret put R2_BUCKET_NAME
+npx wrangler secret put R2_ACCESS_KEY_ID
+npx wrangler secret put R2_SECRET_ACCESS_KEY
+npx wrangler secret put R2_PUBLIC_BASE_URL
+npx wrangler secret put CF_ACCESS_TEAM_DOMAIN
+npx wrangler secret put CF_ACCESS_AUD
+npx wrangler secret put CF_ACCESS_ALLOWED_EMAILS
+```
+
+3. Build the container image (Docker must be running) and deploy the API Worker:
+
+```bash
+npx wrangler deploy
+```
+
+4. Bind your custom domain (for example, `api.mattpham.garden`) in the Cloudflare Dashboard under **Workers & Pages -> `digital-garden-api` -> Settings -> Domains & Routes**.
+
+### Frontend Worker (`frontend/`)
+
+Deploy the SvelteKit frontend with the production API URL (`https://api.mattpham.garden/api`):
+
+```bash
+cd frontend
+npm run build
+npx wrangler deploy --env production
+```
+

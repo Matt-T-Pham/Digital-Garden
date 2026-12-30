@@ -22,6 +22,9 @@ COPY manage.py litestream.yml entrypoint.sh ./
 COPY core ./core
 COPY content ./content
 
+RUN DJANGO_SECRET_KEY="build-only-collectstatic-secret-key-0123456789abcdef0123456789" \
+    python manage.py collectstatic --noinput
+
 RUN groupadd --gid 10001 appuser \
     && useradd --uid 10001 --gid 10001 --no-log-init --create-home --home-dir /home/appuser appuser \
     && mkdir -p /app/data /app/staticfiles \
