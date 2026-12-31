@@ -75,6 +75,13 @@ Digital-Garden/
 │   ├── manage.py
 │   ├── pyproject.toml             # uv dependency manifest
 │   └── uv.lock                    # Deterministic Python lockfile
+├── backend-worker/
+│   ├── src/
+│   │   └── index.ts               # Singleton BackendContainer Durable Object & /api/health probe
+│   ├── package.json               # Wrangler & TypeScript scripts for the API container Worker
+│   ├── package-lock.json
+│   ├── tsconfig.json
+│   └── wrangler.toml              # Cloudflare Containers, Durable Objects & observability config
 ├── frontend/
 │   ├── static/
 │   │   └── favicon.svg            # Cozy-Tech Hygge favicon
@@ -457,7 +464,9 @@ git checkout -b feature/example_feature
 git push -u origin feature/example_feature
 ```
 
-Promotion path: `feature/*` or `fix/*` -> `development` -> `uat` -> `main`.
+Promotion path: `feature/*` or `fix/*` -> `development` -> Pull Request to `uat` -> Pull Request to `main`.
+
+> **Branch Rulesets:** `main` and `uat` require Pull Requests, signed commits, and block deletions/force-pushes. `development` blocks deletions and force-pushes while allowing normal feature merges.
 
 ## 5. Implementation Roadmap Status
 
@@ -479,49 +488,27 @@ Promotion path: `feature/*` or `fix/*` -> `development` -> `uat` -> `main`.
 
 Both the SvelteKit frontend (`frontend/`) and the Django + SQLite + Litestream backend (`backend-worker/` wrapping `backend/Dockerfile`) deploy natively inside Cloudflare (requires the **$5/mo Workers Paid** plan for Cloudflare Containers).
 
+### R2 Buckets & Zero Trust Access
+
+- **R2 Buckets:** Use two buckets—a private backup bucket (for example, `digital-garden-backups`) for `LITESTREAM_R2_BUCKET`, and a public media bucket (for example, `digital-garden-media` with a custom domain like `media.mattpham.garden` and CORS allowing `PUT`/`GET`/`HEAD` from `https://mattpham.garden`) for `R2_BUCKET_NAME`.
+- **Zero Trust Access:** Create a **Self-hosted** Access application with **Public hostnames** protecting `/studio*`, `/api/studio*`, and `/admin*`, and copy the Team Domain and Application Audience (AUD) tag.
+
 ### Backend API Worker (`backend-worker/`)
 
-1. Install dependencies and verify TypeScript types:
+Via **Workers Builds** (connected to `main`, root directory `/backend-worker`, build command `npm ci`, deploy command `npx wrangler deploy`) or locally with Docker + Wrangler:
 
-```bash
-cd backend-worker
-npm install
-npm run check
-```
-
-2. Set all required runtime secrets via Wrangler:
-
-```bash
-npx wrangler secret put DJANGO_SECRET_KEY
-npx wrangler secret put LITESTREAM_R2_BUCKET
-npx wrangler secret put LITESTREAM_R2_ENDPOINT
-npx wrangler secret put LITESTREAM_ACCESS_KEY_ID
-npx wrangler secret put LITESTREAM_SECRET_ACCESS_KEY
-npx wrangler secret put R2_ACCOUNT_ID
-npx wrangler secret put R2_BUCKET_NAME
-npx wrangler secret put R2_ACCESS_KEY_ID
-npx wrangler secret put R2_SECRET_ACCESS_KEY
-npx wrangler secret put R2_PUBLIC_BASE_URL
-npx wrangler secret put CF_ACCESS_TEAM_DOMAIN
-npx wrangler secret put CF_ACCESS_AUD
-npx wrangler secret put CF_ACCESS_ALLOWED_EMAILS
-```
-
-3. Build the container image (Docker must be running) and deploy the API Worker:
-
-```bash
-npx wrangler deploy
-```
-
-4. Bind your custom domain (for example, `api.mattpham.garden`) in the Cloudflare Dashboard under **Workers & Pages -> `digital-garden-api` -> Settings -> Domains & Routes**.
+1. Set all required runtime secrets under **Settings -> Variables and Secrets** (or `npx wrangler secret put <NAME>`):
+   - `DJANGO_SECRET_KEY` (50+ characters)
+   - `LITESTREAM_R2_BUCKET`, `LITESTREAM_R2_ENDPOINT`, `LITESTREAM_ACCESS_KEY_ID`, `LITESTREAM_SECRET_ACCESS_KEY`
+   - `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_PUBLIC_BASE_URL`
+   - `CF_ACCESS_TEAM_DOMAIN`, `CF_ACCESS_AUD`, `CF_ACCESS_ALLOWED_EMAILS`
+2. Deploy (`npx wrangler deploy`) and bind `api.mattpham.garden` under the Worker's **Domains -> Add domain** tab.
+3. Verify `https://api.mattpham.garden/api/health` returns `{"status": "ok"}`.
 
 ### Frontend Worker (`frontend/`)
 
-Deploy the SvelteKit frontend with the production API URL (`https://api.mattpham.garden/api`):
+`@sveltejs/adapter-cloudflare` v10 outputs `.cloudflare/output` for Cloudflare's `cf` CLI:
 
-```bash
-cd frontend
-npm run build
-npx wrangler deploy --env production
-```
-
+1. In **Workers Builds** (connected to `main`), set root directory `/frontend`, build command `npm ci && npm run build`, and deploy command `npx cf deploy`.
+2. Add `PUBLIC_API_URL` (for example, `https://api.mattpham.garden/api`) under **Settings -> Variables and Secrets**.
+3. Bind `mattpham.garden` under the Worker's **Domains -> Add domain** tab.
